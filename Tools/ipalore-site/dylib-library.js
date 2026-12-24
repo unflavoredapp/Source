@@ -12,6 +12,12 @@ body{font:16px -apple-system,system-ui,sans-serif;background:#121212;color:#eee;
   .pick{display:flex;gap:10px;align-items:flex-start}
   .pick input{width:auto;flex:none;margin-top:4px}
   #add{margin-top:12px}
+  #back{margin:12px 0 0;background:#2a2a2c}
+  .app{display:block;width:100%;text-align:left;background:#1e1e20;color:#eee;border-radius:12px;padding:14px;margin-top:10px}
+  .app strong{display:block;font-size:17px}
+  #rail{position:fixed;right:2px;top:46%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;z-index:2;touch-action:none;padding:6px 0}
+  #rail button{padding:0;width:28px;min-height:22px;border-radius:6px;background:transparent;color:#5289f5;font-size:14px;font-weight:700;line-height:22px}
+  body.grouped{padding-right:36px}
 </style>`);
 document.body.insertAdjacentHTML('beforeend', `
 <h1>Dylib library</h1>
@@ -23,8 +29,10 @@ document.body.insertAdjacentHTML('beforeend', `
   <input id="file" type="file" accept="application/json,.json">
 </label>
 <p id="status"></p>
-<input id="filter" placeholder="Filter files..." style="width:100%;box-sizing:border-box">
+<button id="back" type="button" hidden>Apps</button>
+<input id="filter" placeholder="Filter apps..." style="width:100%;box-sizing:border-box">
 <div id="list"></div>
+<div id="rail" hidden></div>
 <button id="add" type="button" hidden>Add checked to library</button>
 `);
 
@@ -34,6 +42,7 @@ let loadId = 0;
 let view = 'dylibs';
 let inspectId = '';
 let inspectApp = null;
+let openGroup = '';
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -42,7 +51,133 @@ function el(tag, text, cls) {
   return node;
 }
 
+function groupName(item) {
+  if (item.app) return item.app;
+  if (item.folder) {
+    const match = String(item.folder).match(/^(.+) \([^)]+\)$/);
+    return match ? match[1] : item.folder;
+  }
+  return String(item.name || 'Dylib').replace(/\.dylib$/i, '');
+}
+
+function groupKey(item) {
+  if (item.folder) return 'folder:' + item.folder;
+  if (item.app || item.bundleId) return 'app:' + (item.bundleId || item.app);
+  return 'file:' + item.name;
+}
+
+function letterFor(name) {
+  const ch = String(name || '').trim().charAt(0).toUpperCase();
+  return /[A-Z]/.test(ch) ? ch : '#';
+}
+
+function groups() {
+  const q = $('filter').value.toLowerCase();
+  const map = new Map();
+  items.forEach(item => {
+    if (item.kind === 'app' || item.pick) return;
+    const key = groupKey(item);
+    const name = groupName(item);
+    const hay = `${name} ${item.folder || ''} ${item.bundleId || ''} ${item.name}`.toLowerCase();
+    if (q && !hay.includes(q)) return;
+    if (!map.has(key)) map.set(key, { key, name, folder: item.folder || '', bundleId: item.bundleId || '', rows: [] });
+    map.get(key).rows.push(item);
+  });
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
+
+function jumpLetter(letter) {
+  const rows = [...$('list').querySelectorAll('[data-letter]')];
+  const target = rows.find(node => node.dataset.letter >= letter) || rows[rows.length - 1];
+  if (target) target.scrollIntoView({ block: 'start' });
+}
+
+function renderRail(list) {
+  const rail = $('rail');
+  const letters = [...new Set(list.map(group => letterFor(group.name)))];
+  const show = view === 'dylibs' && !openGroup && !inspectId && letters.length > 0;
+  rail.hidden = !show;
+  document.body.classList.toggle('grouped', show);
+  if (!show) {
+    rail.replaceChildren();
+    return;
+  }
+  rail.replaceChildren(...letters.map(letter => {
+    const button = el('button', letter);
+    button.type = 'button';
+    button.addEventListener('click', () => jumpLetter(letter));
+    return button;
+  }));
+}
+
+function renderGroups() {
+  const list = groups();
+  $('back').hidden = true;
+  $('filter').placeholder = 'Filter apps...';
+  $('status').textContent = list.length === 1 ? '1 app' : `${list.length} apps`;
+  $('list').replaceChildren(...list.map(group => {
+    const button = el('button', '', 'app');
+    button.type = 'button';
+    button.dataset.letter = letterFor(group.name);
+    button.append(
+      el('strong', group.name),
+      el('div', `${group.rows.length} ${group.rows.length === 1 ? 'dylib' : 'dylibs'}${group.bundleId ? ' · ' + group.bundleId : ''}`, 'meta')
+    );
+    button.addEventListener('click', () => {
+      openGroup = group.key;
+      $('filter').value = '';
+      render();
+    });
+    return button;
+  }));
+  renderRail(list);
+}
+
+function renderGroupFiles() {
+  const group = groups().find(row => row.key === openGroup) || { name: 'App', rows: [] };
+  const q = $('filter').value.toLowerCase();
+  $('back').hidden = false;
+  $('filter').placeholder = 'Filter files...';
+  $('status').textContent = group.name;
+  renderRail([]);
+  const rows = group.rows.filter(i => `${i.name} ${i.folder || ''}`.toLowerCase().includes(q));
+  $('list').replaceChildren(...rows.map(dylibCard));
+}
+
+function dylibCard(i) {
+  const card = el('div', '', 'card');
+  const link = el('a', 'Download', 'dl');
+  link.href = i.url;
+  const body = el('div', '');
+  body.append(
+    el('strong', i.name),
+    el('div', `${groupName(i)} · ${i.version} · ${(i.size / 1024).toFixed(0)} KB`, 'meta'),
+    el('div', i.digest, 'meta'),
+    link
+  );
+  if (i.pick) {
+    const row = el('div', '', 'pick');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !!i.checked;
+    box.addEventListener('change', () => { i.checked = box.checked; });
+    row.append(box, body);
+    card.append(row);
+  } else {
+    card.append(body);
+  }
+  return card;
+}
+
 function render() {
+  if (view === 'dylibs' && !inspectId && items.some(i => i.kind !== 'app')) {
+    if (openGroup) renderGroupFiles();
+    else renderGroups();
+    return;
+  }
+  $('back').hidden = true;
+  $('filter').placeholder = view === 'apps' ? 'Filter apps...' : 'Filter files...';
+  renderRail([]);
   const q = $('filter').value.toLowerCase();
   $('list').replaceChildren(...items
     .filter(i => `${i.name} ${i.folder || ''} ${i.bundleId || ''}`.toLowerCase().includes(q))
@@ -144,6 +279,7 @@ async function openApp(app) {
     if (!res.ok) throw new Error(payload.error || ('Server returned ' + res.status));
     if (id !== loadId) return;
     view = 'dylibs';
+    openGroup = '';
     inspectId = payload.id || '';
     inspectApp = app;
     items = (payload.dylibs || []).map(row => ({
@@ -189,12 +325,15 @@ function show(data, src, sameSiteOnly) {
       size: row.size || 0,
       license: row.license || 'No license listed',
       folder: row.folder || '',
+      app: row.app || '',
+      bundleId: row.bundleId || '',
       digest: row.sha256 || 'No checksum available',
       kind: 'dylib',
       url: url.href
     }];
   });
   inspectId = '';
+  openGroup = '';
   $('add').hidden = true;
   if (dylibs.length) {
     view = 'dylibs';
@@ -264,6 +403,32 @@ $('file').addEventListener('change', async () => {
 });
 
 $('filter').addEventListener('input', render);
+$('back').addEventListener('click', () => {
+  openGroup = '';
+  $('filter').value = '';
+  render();
+});
+$('rail').addEventListener('pointerdown', event => {
+  const rail = $('rail');
+  rail.setPointerCapture(event.pointerId);
+  const pick = clientY => {
+    const buttons = [...rail.querySelectorAll('button')];
+    if (!buttons.length) return;
+    const box = rail.getBoundingClientRect();
+    const index = Math.max(0, Math.min(buttons.length - 1, Math.floor((clientY - box.top) / box.height * buttons.length)));
+    jumpLetter(buttons[index].textContent);
+  };
+  pick(event.clientY);
+  const move = moveEvent => pick(moveEvent.clientY);
+  const stop = () => {
+    rail.removeEventListener('pointermove', move);
+    rail.removeEventListener('pointerup', stop);
+    rail.removeEventListener('pointercancel', stop);
+  };
+  rail.addEventListener('pointermove', move);
+  rail.addEventListener('pointerup', stop);
+  rail.addEventListener('pointercancel', stop);
+});
 $('add').addEventListener('click', async () => {
   const names = items.filter(i => i.pick && i.checked).map(i => i.name);
   if (!names.length) {

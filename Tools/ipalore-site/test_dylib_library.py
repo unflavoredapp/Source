@@ -63,6 +63,10 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn("loadUrl();", script)
         self.assertIn("/api/dylibs/inspect", script)
         self.assertIn("Open IPA", script)
+        self.assertIn("function renderGroups()", script)
+        self.assertIn('id="rail"', script)
+        self.assertIn("Filter apps...", script)
+        self.assertIn("openGroup = group.key", script)
 
     def test_reads_dylibs_from_inside_an_ipa(self) -> None:
         ipa = TMP_PATH / "sample.ipa"
