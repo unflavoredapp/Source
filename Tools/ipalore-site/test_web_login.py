@@ -24,7 +24,7 @@ class WebLoginTest(unittest.TestCase):
     def test_bot_confirm_creates_a_session(self) -> None:
         started = app_server.start_web_login()
         code = started["code"]
-        self.assertTrue(started["url"].startswith("https://t.me/iFetch_Bot?start=login_"))
+        self.assertTrue(started["url"].startswith("https://t.me/FairDumpBot?start=login_"))
         status, payload, cookie = app_server.poll_web_login(code)
         self.assertEqual(status, 200)
         self.assertEqual(payload["status"], "pending")

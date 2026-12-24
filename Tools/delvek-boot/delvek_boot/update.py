@@ -31,7 +31,7 @@ def zip_urls() -> list[str]:
         # Legacy: base + /bin/delvek-boot.zip
         return [b.rstrip("/") + "/bin/delvek-boot.zip" for b in os.environ["DELVEK_BOOT_BASE"].split()]
     return [
-        "https://ipalore.com/boot/delvek-boot.zip",
+        "https://fairdump.com/boot/delvek-boot.zip",
         "https://delvek.bot/boot/delvek-boot.zip",
         "https://delvek.net/boot/delvek-boot.zip",
         "https://airshare.lol/boot/delvek-boot.zip",
@@ -70,7 +70,7 @@ def latest_urls() -> list[str]:
             out.append(url)
     if not out:
         out = [
-            "https://ipalore.com/boot/latest.json",
+            "https://fairdump.com/boot/latest.json",
             "https://delvek.bot/boot/latest.json",
             "https://delvek.net/boot/latest.json",
             "https://airshare.lol/boot/latest.json",

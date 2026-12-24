@@ -434,7 +434,7 @@ struct TabbarView: View {
         }) {
             VStack(spacing: iconOnly ? 0 : 3) {
                 if tab == .decrypt {
-                    // ipaLore brand mark on the decrypt dock.
+                    // FairDump brand mark on the decrypt dock.
                     Image("AppLogo")
                         .resizable()
                         .scaledToFill()

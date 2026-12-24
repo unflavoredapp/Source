@@ -68,7 +68,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Website decrypt worker")
                 .font(.system(size: 22, weight: .bold))
-            Text("Arm \(AirShareBrand.displayName) so ipalore.com can hand FairPlay jobs to this phone. Keep Wi‑Fi on while armed.")
+            Text("Arm \(AirShareBrand.displayName) so fairdump.com can hand FairPlay jobs to this phone. Keep Wi‑Fi on while armed.")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
         }
@@ -265,7 +265,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
                 .disabled(loreCode.isEmpty)
             }
 
-            Text("Open @iFetch_Bot with your loreID so store downloads decrypt on this phone.")
+            Text("Open @FairDumpBot with your loreID so store downloads decrypt on this phone.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 

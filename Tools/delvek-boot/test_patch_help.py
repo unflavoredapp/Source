@@ -98,17 +98,17 @@ class PatchHelpTests(unittest.TestCase):
         from delvek_boot.tgstore import _patched_ipa_name
 
         name = _patched_ipa_name(
-            {"displayName": "Swipewipe_Photo_Cleaner_v3.5.6-[iFetch_Bot].ipa"},
-            Path("-1004317220426_140_Swipewipe_Photo_Cleaner_v3.5.6-_iFetch_Bot_.ipa"),
+            {"displayName": "Swipewipe_Photo_Cleaner_v3.5.6-[FairDumpBot].ipa"},
+            Path("-1004317220426_140_Swipewipe_Photo_Cleaner_v3.5.6-_FairDumpBot_.ipa"),
         )
-        self.assertEqual(name, "Swipewipe_Photo_Cleaner_v3.5.6-[iFetch_Bot]-patched.ipa")
+        self.assertEqual(name, "Swipewipe_Photo_Cleaner_v3.5.6-[FairDumpBot]-patched.ipa")
 
     def test_patch_help_button_opens_the_file_link(self) -> None:
         with mock.patch.dict(os.environ, {"STORE_BOT_PATCH_HELP_URL": ""}, clear=False):
             kb = result_card_keyboard()
-            self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/iFetch_Bot?start=patchhelp")
+            self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/FairDumpBot?start=patchhelp")
             linked = result_card_keyboard(patch_message_id=136)
-            self.assertEqual(linked["inline_keyboard"][0][0]["url"], "https://t.me/iFetch_Bot?start=ph_136")
+            self.assertEqual(linked["inline_keyboard"][0][0]["url"], "https://t.me/FairDumpBot?start=ph_136")
 
 
 if __name__ == "__main__":

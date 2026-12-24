@@ -35,9 +35,9 @@ const open = panel.render({ pageKey: '' });
 assert(open.includes('data-action-force'), 'plaintext when no key');
 assert(open.includes('bagProxyCard') || open.includes('Store bag proxy'), 'bag proxy strip');
 
-const landing = home.render({ botHandle: 'iFetch_Bot' });
+const landing = home.render({ botHandle: 'FairDumpBot' });
 assert(landing.includes('ipa') && landing.includes('Lore'), 'home brand');
 assert(landing.includes('/decrypt'), 'home decrypt CTA');
-assert(landing.includes('t.me/iFetch_Bot'), 'home telegram');
+assert(landing.includes('t.me/FairDumpBot'), 'home telegram');
 
 console.log('smoke-panel-crypto: ok');

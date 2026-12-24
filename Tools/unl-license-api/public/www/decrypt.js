@@ -1637,7 +1637,7 @@ function render(opts = {}) {
       ? 'Delvek.bot edition'
       : (decryptTeam ? 'Decrypt.team edition' : 'AirShare edition'));
   const poweredBy = ipalore
-    ? 'iFetch · ipaLore.com'
+    ? 'iFetch · FairDump.com'
     : (delvekBot
       ? 'Powered by Delvek.bot'
       : (decryptTeam ? 'Powered by Decrypt.Team' : 'Powered by AirShare.lol'));
@@ -1665,7 +1665,7 @@ body {
   const phoneReadyHelp = ipalore
     ? `<details>
           <summary>Keep the phone ready</summary>
-          <p>Leave ipaLore open on Wi‑Fi until this page says the IPA is ready. The phone has to stay awake to decrypt and send the file back.</p>
+          <p>Leave FairDump open on Wi‑Fi until this page says the IPA is ready. The phone has to stay awake to decrypt and send the file back.</p>
         </details>`
     : '';
   const heroHtml = ipalore
@@ -1804,7 +1804,7 @@ body {
 <body>
   <main class="decrypt${teamBrowse ? ' team-browse' : ''}${ipalore ? ' ifetch-web' : ''}" id="decryptMain">
     <div class="top">
-      ${ipalore ? '<a class="home-link" href="/">ipaLore</a>' : ''}
+      ${ipalore ? '<a class="home-link" href="/">FairDump</a>' : ''}
       <div class="mark">${markHtml}</div>
       <div class="brand">${brandHtml}</div>
     </div>
@@ -1818,7 +1818,7 @@ body {
           <button class="btn" id="searchBtn" type="button">Search</button>
         </div>
         <p class="hint">${ipalore
-    ? 'Tap an app, pick a version, then decrypt. Keep ipaLore open on the phone.'
+    ? 'Tap an app, pick a version, then decrypt. Keep FairDump open on the phone.'
     : (teamBrowse
     ? 'Tap an app for versions and decrypt.'
     : 'Shows matching apps — tap one for the full detail page, versions, and decrypt.')}</p>
@@ -1851,7 +1851,7 @@ body {
         </details>
         <details>
           <summary>Upload failed</summary>
-          <p>The phone finished decrypt work but could not ship the IPA. Keep ${ipalore ? 'ipaLore' : (delvekBot ? 'Delvek' : (decryptTeam ? 'the phone app' : 'AirShare'))} open on Wi‑Fi and tap Decrypt again.</p>
+          <p>The phone finished decrypt work but could not ship the IPA. Keep ${ipalore ? 'FairDump' : (delvekBot ? 'Delvek' : (decryptTeam ? 'the phone app' : 'AirShare'))} open on Wi‑Fi and tap Decrypt again.</p>
         </details>
         <details>
           <summary>Logs &amp; privacy</summary>
@@ -1965,7 +1965,7 @@ body {
                   </span>
                 </li>
               </ul>
-              <p class="stages-note" id="stagesNote">${ipalore ? 'Keep ipaLore open on the phone until the IPA is ready.' : 'You can leave this page — packaging finishes on the phone.'}</p>
+              <p class="stages-note" id="stagesNote">${ipalore ? 'Keep FairDump open on the phone until the IPA is ready.' : 'You can leave this page — packaging finishes on the phone.'}</p>
             </div>
           </div>
           <div class="upload-meter" id="uploadMeter" hidden>
@@ -2093,7 +2093,7 @@ body {
   const uploadMeterPct = $('uploadMeterPct');
   const uploadMeterLabel = $('uploadMeterLabel');
   // Site owner phone worker — every visitor queues to this loreID.
-  // Set UNL_OWNER_WORKER_CODE on the API (IL-… from ipaLore Settings).
+  // Set UNL_OWNER_WORKER_CODE on the API (IL-… from FairDump Settings).
   const OWNER_WORKER_CODE = ${JSON.stringify(
     String(opts.ownerCode || (delvekBot ? 'DB-EGXLBK-00' : (decryptTeam || ipalore ? '' : 'AS-A914F-5A4-51'))).trim().toUpperCase()
   )};
@@ -2693,9 +2693,9 @@ body {
     const app = String(meta.trackName || '').replace(/[^\\w.\\-]+/g, '').replace(/\\.+$/g, '');
     const version = String(meta.versionString || '').replace(/[^\\w.\\-]+/g, '');
     ${delvekBot ? `return 'uN' + app + version + '[DELvEK.BoT].ipa';` : `
-    let name = String(meta.fileName || ((app || 'app') + version + '[iFetch_Bot].ipa'))
+    let name = String(meta.fileName || ((app || 'app') + version + '[FairDumpBot].ipa'))
       .replace(/^uN/, '')
-      .replace(/\\[ipaLore\\]/gi, '[iFetch_Bot]')
+      .replace(/\\[(?:FairDump|ipaLore|iFetch_Bot)\\]/gi, '[FairDumpBot]')
       .replace(/\\[DELvEK\\.BoT\\]/gi, '')
       .replace(/[^\\w.\\[\\]\\-]+/g, '_')
       .replace(/\\.json$/i, '');
@@ -2781,7 +2781,7 @@ body {
     const text = String(app.description || '').trim();
     if (!text) {
       return [
-        ${ipalore ? "'Decrypt on your ipaLore phone'," : (delvekBot ? "'Decrypt on your Delvek phone'," : (decryptTeam ? "'Decrypt on your phone'," : "'Decrypt on your AirShare phone',"))}
+        ${ipalore ? "'Decrypt on your FairDump phone'," : (delvekBot ? "'Decrypt on your Delvek phone'," : (decryptTeam ? "'Decrypt on your phone'," : "'Decrypt on your AirShare phone',"))}
         'Pick any listed version',
         'IPA uploads back here when finished'
       ];
@@ -2971,12 +2971,12 @@ body {
       const phaseNow = String(job.phase || '').toLowerCase();
       setStagesNote({ text: isIpalore
         ? (phaseNow === 'pulling' || phaseNow === 'ready_for_pull'
-          ? 'Our servers are fetching the decrypted IPA. Keep ipaLore open.'
+          ? 'Our servers are fetching the decrypted IPA. Keep FairDump open.'
           : 'Almost there — the phone is finishing the IPA.')
         : 'Almost there — the phone is finishing the IPA upload.' });
     } else if (idx === 1) {
       setStagesNote({ text: isIpalore
-        ? 'Your phone is decrypting the package. Keep ipaLore open.'
+        ? 'Your phone is decrypting the package. Keep FairDump open.'
         : 'FairPlay decrypt is running on the phone worker.' });
     } else {
       const downloading = String(job.status || '') === 'preparing'

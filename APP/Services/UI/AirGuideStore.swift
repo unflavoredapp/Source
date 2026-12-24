@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// Local AirGuide pack + Wi‑Fi-preferred sync from ipalore.com.
+/// Local AirGuide pack + Wi‑Fi-preferred sync from fairdump.com.
 @MainActor
 final class AirGuideStore: ObservableObject {
     static let shared = AirGuideStore()
@@ -233,7 +233,7 @@ final class AirGuideStore: ObservableObject {
                     id: "fallback",
                     title: "AirGuide",
                     summary: "On-device help for AirShare — I don’t phone home to answer.",
-                    body: "Ask me about signing, Library import, loreID, or install methods. Packs refresh from ipalore.com when you’re on Wi‑Fi.",
+                    body: "Ask me about signing, Library import, loreID, or install methods. Packs refresh from fairdump.com when you’re on Wi‑Fi.",
                     tags: ["airguide"],
                     keywords: ["help"],
                     voice: "Still here. Bundled notes only — Sync Now when you have signal."

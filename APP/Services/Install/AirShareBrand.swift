@@ -1,17 +1,17 @@
 import CryptoKit
 import Foundation
 
-/// Canonical ipaLore brand + build integrity material.
+/// Canonical FairDump brand + build integrity material.
 enum AirShareBrand {
-    static let displayName = "ipaLore"
+    static let displayName = "FairDump"
     /// Display domain (brand casing). Use `siteURL` for network calls.
-    static let domain = "ipaLore.com"
-    static let siteURL = URL(string: "https://ipalore.com")!
+    static let domain = "FairDump.com"
+    static let siteURL = URL(string: "https://fairdump.com")!
     /// Partner / repo catalog (shared public repo JSON).
     static let delvekURL = URL(string: "https://delvek.net")!
     static let delvekDomain = "DELvEK.net"
-    /// License / update / website-decrypt worker API (ipaLore-hosted).
-    static let apiBaseURL = URL(string: "https://ipalore.com")!
+    /// License / update / website-decrypt worker API (FairDump-hosted).
+    static let apiBaseURL = URL(string: "https://fairdump.com")!
     static var licenseURL: URL { apiBaseURL.appendingPathComponent("license") }
     static var updatesURL: URL { apiBaseURL.appendingPathComponent("updates") }
     /// Mac-ADI anisette-v3 gateway (failover across public Mac backends).
@@ -30,9 +30,9 @@ enum AirShareBrand {
     /// Stylized maker credit used in watermarks / footers.
     static let maker = "ᴍƦᴢᴇꜰΛ"
     static let creditLine = "Made by ᴍƦᴢᴇꜰΛ"
-    static let poweredLine = "Powered by ipaLore.com"
-    static let bundleID = "com.ipaLore.app"
-    static let userAgentPrefix = "ipaLore"
+    static let poweredLine = "Powered by FairDump.com"
+    static let bundleID = "com.fairdump.app"
+    static let userAgentPrefix = "FairDump"
     /// Product name for the install license / DEVICE PASS.
     static let licenseName = "Lore ID"
     /// Public code prefix — `IL-XXXXXX-XX` (legacy `DB-…` / `MS-…` / `AS-…` / `UnL-…` still accepted).
@@ -44,10 +44,10 @@ enum AirShareBrand {
     static let deviceIdLabel = "IL"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
-    static let sealMaterial = Data("ipalore.com/ipaLore-seal/v1".utf8)
+    static let sealMaterial = Data("fairdump.com/FairDump-seal/v1".utf8)
 
     /// Brand mark embedded into integrity hashes so stripped/rebranded builds diverge.
-    static let tamperMark = "ipaLore.com|ᴍƦᴢᴇꜰΛ|v1"
+    static let tamperMark = "FairDump.com|ᴍƦᴢᴇꜰΛ|v1"
 
     /// Attach DB (+ legacy MS / AS / UnL) license code headers on API requests.
     static func applyLicenseHeaders(to request: inout URLRequest, code: String) {

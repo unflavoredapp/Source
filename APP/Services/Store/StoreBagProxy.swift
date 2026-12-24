@@ -1,6 +1,6 @@
 import Foundation
 
-/// Opaque Apple Store bag / buyProduct hop through ipalore.com (v3).
+/// Opaque Apple Store bag / buyProduct hop through fairdump.com (v3).
 ///
 /// Phone still SAP/AMD-signs locally; VPS re-sends so Apple sees server egress
 /// after phone-IP 403 burns. Hardened: endpoint gate, 403/421/timeout fallback,

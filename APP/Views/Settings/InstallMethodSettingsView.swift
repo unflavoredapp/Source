@@ -605,7 +605,7 @@ struct InstallMethodSettingsView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Finish installs in background").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-                Text("Leave ipaLore mid-install. Progress shows as a notification.").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Leave FairDump mid-install. Progress shows as a notification.").font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
             Toggle("", isOn: $keepAlive).labelsHidden().tint(accent)

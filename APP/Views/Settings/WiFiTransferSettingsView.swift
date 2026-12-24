@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Bidirectional Wi‑Fi IPA send/receive between nearby ipaLore phones.
+/// Bidirectional Wi‑Fi IPA send/receive between nearby FairDump phones.
 struct WiFiTransferSettingsView: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var tabBarStyleManager: TabBarStyleManager
@@ -84,7 +84,7 @@ struct WiFiTransferSettingsView: View {
             Divider().opacity(0.35)
             toggleRow(
                 title: "Find nearby phones",
-                subtitle: "Browse for other ipaLore devices",
+                subtitle: "Browse for other FairDump devices",
                 isOn: Binding(
                     get: { transfer.isBrowsing },
                     set: { $0 ? transfer.startBrowsing() : transfer.stopBrowsing() }

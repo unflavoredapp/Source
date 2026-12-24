@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * ipaLore marketing home — Node render (same pattern as decrypt.js / panel.js).
+ * FairDump marketing home — Node render (same pattern as decrypt.js / panel.js).
  */
 
 const { styles } = require('./css');
@@ -13,14 +13,14 @@ const MARK_SVG = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
 </svg>`;
 
 function render(opts = {}) {
-  const bot = String(opts.botHandle || process.env.UNL_TELEGRAM_BOT || 'iFetch_Bot').replace(/^@/, '');
+  const bot = String(opts.botHandle || process.env.UNL_TELEGRAM_BOT || 'FairDumpBot').replace(/^@/, '');
   const decryptPath = opts.decryptPath || '/decrypt';
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ipaLore</title>
+  <title>FairDump</title>
   <meta name="description" content="FairPlay decrypt from the web — search the App Store, run on your phone, download the IPA. No Apple ID on the site." />
   <meta name="theme-color" content="#0a0a0b" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -35,7 +35,7 @@ function render(opts = {}) {
   <main>
     <div class="mark" aria-hidden="true">${MARK_SVG}</div>
     <h1>ipa<span>Lore</span></h1>
-    <p class="credit">FairPlay from the web · <strong>ipalore.com</strong></p>
+    <p class="credit">FairPlay from the web · <strong>fairdump.com</strong></p>
     <div class="line" aria-hidden="true"></div>
     <p class="tag">Search any App Store app, decrypt on your linked phone, and download the IPA. No Apple ID on this site.</p>
     <div class="cta">

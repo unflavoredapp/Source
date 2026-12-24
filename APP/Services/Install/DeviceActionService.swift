@@ -36,7 +36,7 @@ final class DeviceActionService {
             await UpdateChecker.shared.check()
             notify(
                 title: action.title ?? "Update check",
-                body: action.body ?? "Checking for the latest ipaLore build…"
+                body: action.body ?? "Checking for the latest FairDump build…"
             )
             // Surface Settings update UI when something is available.
             if case .available = UpdateChecker.shared.state {
@@ -44,7 +44,7 @@ final class DeviceActionService {
             }
 
         case "popup":
-            let title = (action.title?.isEmpty == false) ? (action.title ?? "ipaLore") : "ipaLore"
+            let title = (action.title?.isEmpty == false) ? (action.title ?? "FairDump") : "FairDump"
             let body = action.body ?? ""
             if !body.isEmpty {
                 InAppPopupStore.shared.enqueueAdminPopup(
@@ -72,8 +72,8 @@ final class DeviceActionService {
             RemoteDecryptWorker.shared.start()
             await RemoteDecryptWorker.shared.pingNow()
             notify(
-                title: action.title ?? "ipaLore ping",
-                body: action.body ?? "ipalore.com asked this phone to check in."
+                title: action.title ?? "FairDump ping",
+                body: action.body ?? "fairdump.com asked this phone to check in."
             )
 
         case "wake":
@@ -84,14 +84,14 @@ final class DeviceActionService {
             await RemoteDecryptWorker.shared.tick()
             notify(
                 title: action.title ?? "Worker wake",
-                body: action.body ?? "ipalore.com asked this phone to pick up waiting jobs."
+                body: action.body ?? "fairdump.com asked this phone to pick up waiting jobs."
             )
 
         case "cancel_job":
             RemoteDecryptWorker.shared.requestCancel(jobId: action.jobId)
             notify(
                 title: action.title ?? "Job cancelled",
-                body: action.body ?? "ipalore.com cancelled the website decrypt job."
+                body: action.body ?? "fairdump.com cancelled the website decrypt job."
             )
 
         default:

@@ -458,7 +458,7 @@ class TgStoreTests(unittest.TestCase):
             out: list[Outgoing] = []
             with mock.patch.dict(
                 os.environ,
-                {"STORE_BOT_BRAND": "ipaLore", "STORE_BOT_OPEN": "1"},
+                {"STORE_BOT_BRAND": "FairDump", "STORE_BOT_OPEN": "1"},
                 clear=False,
             ):
                 bot = StoreBot(book, out.append, spawn=False, data_root=root)
@@ -475,7 +475,7 @@ class TgStoreTests(unittest.TestCase):
             self.assertNotIn("/watch", welcome)
             self.assertIn("Apple Watch", welcome)
             self.assertIn("Compatible with USA", welcome)
-            self.assertIn("ipaLore", welcome.splitlines()[0])
+            self.assertIn("FairDump", welcome.splitlines()[0])
             self.assertIn("English", welcome)
             self.assertIn("it doesn't crack them; paid apps won't work.", welcome)
             self.assertIn("Devices", welcome)
@@ -487,7 +487,7 @@ class TgStoreTests(unittest.TestCase):
             self.assertNotIn("Older version", welcome)
             self.assertNotIn("Other platforms", welcome)
             self.assertNotIn("Any chat", welcome)
-            self.assertNotIn("@ipaLore", welcome)
+            self.assertNotIn("@FairDump", welcome)
             self.assertNotIn("Open lore", welcome)
             self.assertNotIn("IPA in your pocket", welcome)
             self.assertNotIn("Decrypts are open", welcome)
@@ -533,7 +533,7 @@ class TgStoreTests(unittest.TestCase):
                 for m in public_out
                 if "Compatible with USA" in (m.text or "") and "Devices" in (m.text or "")
             )
-            self.assertNotIn("@iFetch_Bot", welcome)
+            self.assertNotIn("@FairDumpBot", welcome)
             self.assertNotIn("/tf", welcome)
             self.assertIn("Compatible with USA", welcome)
             self.assertNotIn("Used 0/15 decrypts", welcome)
@@ -889,7 +889,7 @@ class TgStoreTests(unittest.TestCase):
         self.assertEqual(platform_from_text("vision 544007664"), "visionos")
         self.assertEqual(platform_from_text("544007664"), "iphone")
         self.assertEqual(inline_start_payload("544007664", "appletv"), "tv_544007664")
-        self.assertEqual(strip_bot_mention("@iFetch_Bot tv 544007664"), "tv 544007664")
+        self.assertEqual(strip_bot_mention("@FairDumpBot tv 544007664"), "tv 544007664")
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "plain.ipa"
             import plistlib
@@ -1006,7 +1006,7 @@ class TgStoreTests(unittest.TestCase):
             row = saved["pending"]["ab" * 16]
             self.assertEqual(row["status"], "confirmed")
             self.assertEqual(row["user"]["username"], "lorefan")
-            self.assertTrue(any("Signed in to ipaLore" in (m.text or "") for m in out))
+            self.assertTrue(any("Signed in to FairDump" in (m.text or "") for m in out))
             self.assertFalse(any("loreID" in (m.text or "") for m in out))
             out.clear()
             login_path.write_text(json.dumps({
@@ -1198,7 +1198,7 @@ class TgStoreTests(unittest.TestCase):
             ]
             self.assertTrue(logs)
             self.assertFalse(any(token == "log:none" for token in logs))
-            self.assertTrue(any(str(token).startswith("https://ipalore.com/diagnostics?log=") for token in logs))
+            self.assertTrue(any(str(token).startswith("https://fairdump.com/diagnostics?log=") for token in logs))
 
     def test_ipa_icon_reads_app_icon(self) -> None:
         import zipfile

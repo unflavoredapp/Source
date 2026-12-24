@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Store bag / buyProduct opaque proxy v3 (ipalore.com) — hardened.
+ * Store bag / buyProduct opaque proxy v3 (fairdump.com) — hardened.
  *
  * Phone SAP/AMD-signs locally; VPS re-sends so Apple sees server egress after
  * phone-IP 403 burns. This module is intentionally strict: host + path + port

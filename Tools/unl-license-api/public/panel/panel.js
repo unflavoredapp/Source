@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * ipaLore admin panel — Node render (same pattern as public/www/decrypt.js).
+ * FairDump admin panel — Node render (same pattern as public/www/decrypt.js).
  * Styles: ./css.js · vault: ./pageCrypto.js (AES-GCM when pageKey set).
  */
 
@@ -400,7 +400,7 @@ const CLIENT = `
         await api('POST', '/admin/actions', {
           code: t.dataset.actionPing,
           type: 'ping',
-          title: 'ipaLore ping',
+          title: 'FairDump ping',
           body: 'Admin asked this phone to check in.'
         });
         alert('Ping queued for ' + t.dataset.actionPing);
@@ -426,7 +426,7 @@ const CLIENT = `
           code: t.dataset.actionForce,
           type: 'force_update',
           title: 'Update available',
-          body: 'Admin requested a check for the latest ipaLore build.'
+          body: 'Admin requested a check for the latest FairDump build.'
         });
         $('listErr').textContent = '';
         alert('Force update queued for ' + t.dataset.actionForce);
@@ -437,7 +437,7 @@ const CLIENT = `
         await api('POST', '/admin/actions', {
           code: t.dataset.actionPopup,
           type: 'popup',
-          title: 'ipaLore',
+          title: 'FairDump',
           body: text
         });
         alert('Popup queued for ' + t.dataset.actionPopup);
@@ -580,7 +580,7 @@ function documentShell({ mainInner, scriptInner, extraHead = '' }) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#0a0a0b" />
   <meta name="robots" content="noindex,nofollow" />
-  <title>ipaLore Admin</title>
+  <title>FairDump Admin</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet" />

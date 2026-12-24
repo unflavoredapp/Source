@@ -2,7 +2,7 @@
 
 /**
  * Website decrypt + phone worker routes/helpers ported from main.
- * Mounted into the ipaLore license API — FairPlay phone worker + web decrypt jobs.
+ * Mounted into the FairDump license API — FairPlay phone worker + web decrypt jobs.
  */
 const deviceActions = require('./deviceActions');
 const { spawn, spawnSync } = require('child_process');
@@ -801,11 +801,11 @@ module.exports = function mountWebDecryptWorker(deps) {
       .trim()
       .toLowerCase();
     if (host.includes('delvek.bot')) return '[DELvEK.BoT]';
-    return '[iFetch_Bot]';
+    return '[FairDumpBot]';
   }
 
   /**
-   * ipaLore: `YouTube21.49.5[iFetch_Bot].ipa` (app + version + brand).
+   * FairDump: `YouTube21.49.5[FairDumpBot].ipa` (app + version + brand).
    * Legacy Delvek host keeps `uN` + `[DELvEK.BoT]`.
    */
   function artifactDownloadName(job, brandTag = '') {
@@ -829,10 +829,10 @@ module.exports = function mountWebDecryptWorker(deps) {
       return `uN${app}${version}${tag}.ipa`;
     }
     if (tag && plat) {
-      return `${app || 'app'}_(${plat})_${version || 'app'}[iFetch_Bot].ipa`;
+      return `${app || 'app'}_(${plat})_${version || 'app'}[FairDumpBot].ipa`;
     }
     if (tag) {
-      return `${app || 'app'}${version}[iFetch_Bot].ipa`;
+      return `${app || 'app'}${version}[FairDumpBot].ipa`;
     }
     let name = meta.fileName
       ? String(meta.fileName)
@@ -846,7 +846,7 @@ module.exports = function mountWebDecryptWorker(deps) {
   }
 
   function brandedWebIpaName(job) {
-    return artifactDownloadName(job, '[iFetch_Bot]');
+    return artifactDownloadName(job, '[FairDumpBot]');
   }
 
   function stampDecryptedBy(ipaPath) {
@@ -1250,7 +1250,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     const now = new Date().toISOString();
     job.status = 'failed';
     job.phase = 'pull_failed';
-    job.error = 'VPS did not receive the decrypted IPA. Open ipaLore and try again.';
+    job.error = 'VPS did not receive the decrypted IPA. Open FairDump and try again.';
     job.updatedAt = now;
     job.history = Array.isArray(job.history) ? job.history : [];
     job.history.push({
@@ -1722,7 +1722,7 @@ module.exports = function mountWebDecryptWorker(deps) {
   // Phones armed for decrypt.team report here so the site + admin can see capacity.
 
   function publicApiBase(req) {
-    const host = String(req.get('x-forwarded-host') || req.get('host') || 'ipalore.com')
+    const host = String(req.get('x-forwarded-host') || req.get('host') || 'fairdump.com')
       .split(',')[0]
       .trim()
       .toLowerCase();
@@ -1730,12 +1730,12 @@ module.exports = function mountWebDecryptWorker(deps) {
       .split(',')[0]
       .trim()
       .toLowerCase();
-    if (host.includes('ipalore.com')) return `${proto}://ipalore.com`;
+    if (host.includes('fairdump.com')) return `${proto}://fairdump.com`;
     if (host.includes('delvek.bot')) return `${proto}://delvek.bot`;
     if (host.includes('decrypt.team')) return `${proto}://decrypt.team`;
     if (host.includes('airshare.lol')) return `${proto}://airshare.lol`;
     if (host) return `${proto}://${host}`;
-    return 'https://ipalore.com';
+    return 'https://fairdump.com';
   }
 
   function workerBrandForReq(req) {
@@ -1743,7 +1743,7 @@ module.exports = function mountWebDecryptWorker(deps) {
       .split(',')[0]
       .trim()
       .toLowerCase();
-    if (host.includes('ipalore.com')) return 'ipalore';
+    if (host.includes('fairdump.com')) return 'ipalore';
     if (host.includes('delvek.bot')) return 'delvek';
     if (host.includes('airshare.lol')) return 'airshare';
     if (host.includes('decrypt.team')) return 'decryptTeam';
@@ -1753,7 +1753,7 @@ module.exports = function mountWebDecryptWorker(deps) {
   /** User-facing phone app name for errors. */
   function phoneAppForReq(req) {
     const brand = workerBrandForReq(req);
-    if (brand === 'ipalore') return 'ipaLore';
+    if (brand === 'ipalore') return 'FairDump';
     if (brand === 'delvek') return 'Delvek';
     if (brand === 'airshare') return 'AirShare';
     return 'the phone app';
@@ -1763,10 +1763,10 @@ module.exports = function mountWebDecryptWorker(deps) {
     const app = phoneAppForReq(req);
     if (workerBrandForReq(req) === 'ipalore') {
       return {
-        needCode: `Provide the IL-… loreID from ipaLore Settings on your phone`,
-        notCheckedIn: `Owner phone has not synced to ipalore.com yet — open ipaLore, leave Website decrypt worker ON, and keep the app open until Settings shows Synced`,
-        workerOffline: `Owner phone is offline — open ipaLore with Website decrypt worker ON (Wi‑Fi)`,
-        banned: `This ipaLore loreID is banned`
+        needCode: `Provide the IL-… loreID from FairDump Settings on your phone`,
+        notCheckedIn: `Owner phone has not synced to fairdump.com yet — open FairDump, leave Website decrypt worker ON, and keep the app open until Settings shows Synced`,
+        workerOffline: `Owner phone is offline — open FairDump with Website decrypt worker ON (Wi‑Fi)`,
+        banned: `This FairDump loreID is banned`
       };
     }
     if (workerBrandForReq(req) === 'delvek') {

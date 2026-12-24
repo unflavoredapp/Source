@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ipaLore API: hit counter + Telegram channel IPA ingest + apps listing."""
+"""FairDump API: hit counter + Telegram channel IPA ingest + apps listing."""
 from __future__ import annotations
 
 import fcntl
@@ -273,7 +273,7 @@ def _display_title(title: str, name: str) -> str:
         title = ""
     raw = (title or name or "App").strip()
     raw = re.sub(r"\.(ipa|tipa)$", "", raw, flags=re.I)
-    raw = re.sub(r"\[(?:ipaLore|iFetch_Bot|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
+    raw = re.sub(r"\[(?:FairDump|FairDumpBot|ipaLore|iFetch_Bot|DELvEK\.BoT)\]$", "", raw, flags=re.I).strip(" _-")
     raw = re.sub(r"^uN(?=[A-Za-z])", "", raw)
     raw = re.sub(r"-decrypted$", "", raw, flags=re.I).strip(" _-")
     raw = re.sub(r"[_\- ]v?\d+(?:\.\d+)+(?:-decrypted)?$", "", raw, flags=re.I).strip(" _-")
@@ -354,7 +354,7 @@ WEB_LOGIN_SECRET = Path(os.environ.get("IPALORE_WEB_LOGIN_SECRET") or (DATA / "w
 LOGIN_TTL_S = 10 * 60
 SESSION_TTL_S = 30 * 24 * 3600
 LOGIN_CODE_RE = re.compile(r"^[a-f0-9]{32}$")
-BOT_USERNAME = (os.environ.get("IPALORE_TELEGRAM_BOT") or "iFetch_Bot").lstrip("@")
+BOT_USERNAME = (os.environ.get("IPALORE_TELEGRAM_BOT") or "FairDumpBot").lstrip("@")
 
 
 def _login_secret() -> bytes:
@@ -1611,7 +1611,7 @@ def set_decrypt_requester(handler: BaseHTTPRequestHandler, user: dict | None = N
 
 
 def _decrypt_request_headers() -> dict:
-    headers = {"Content-Type": "application/json", "Host": "ipalore.com", "User-Agent": "ipaLore/1.0"}
+    headers = {"Content-Type": "application/json", "Host": "ipalore.com", "User-Agent": "FairDump/1.0"}
     row = _DECRYPT_REQUESTER.get() or {}
     if row.get("ip"):
         headers["X-Forwarded-For"] = str(row["ip"])
@@ -2632,7 +2632,7 @@ def _version_sizes(track_id: str) -> dict:
     ]
     for url in urls:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "ipaLore/1.0", "Accept": "application/json"})
+            req = urllib.request.Request(url, headers={"User-Agent": "FairDump/1.0", "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=12) as resp:
                 payload = json.loads(resp.read().decode() or "{}")
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
@@ -4599,7 +4599,7 @@ def queue_phone_action(code: str, action_type: str) -> tuple[int, dict]:
         return 503, {"error": "license admin token is not configured"}
     body = {"code": key, "type": kind}
     if kind == "ping":
-        body["title"] = "ipaLore ping"
+        body["title"] = "FairDump ping"
         body["body"] = "Admin asked this phone to check in."
     elif kind == "wake":
         body["title"] = "Worker wake"
@@ -4902,7 +4902,7 @@ def fetch_repo_json(url: str) -> tuple[str, object]:
     for _ in range(4):
         req = urllib.request.Request(
             current,
-            headers={"User-Agent": "ipaLore-admin/1.0", "Accept": "application/json"},
+            headers={"User-Agent": "FairDump-admin/1.0", "Accept": "application/json"},
             method="GET",
         )
         try:
@@ -5032,7 +5032,7 @@ def fetch_repo(force: bool = False) -> dict:
                 pass
         req = urllib.request.Request(
             REPO_URL,
-            headers={"User-Agent": "ipaLore/1.0", "Accept": "application/json"},
+            headers={"User-Agent": "FairDump/1.0", "Accept": "application/json"},
         )
         with urllib.request.urlopen(req, timeout=60) as resp:
             raw = resp.read()

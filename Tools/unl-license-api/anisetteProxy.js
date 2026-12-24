@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * Anisette-v3 failover gateway for ipalore.com/anisette.
+ * Anisette-v3 failover gateway for fairdump.com/anisette.
  *
  * Clients speak the stock Dadoum/omnisette v3 HTTP + WebSocket protocol
- * against https://ipalore.com/anisette. We fan out to known Mac-ADI backends
+ * against https://fairdump.com/anisette. We fan out to known Mac-ADI backends
  * (never Android-ADI) so public-mirror timeouts / burns do not strand Decrypt.
  */
 
@@ -245,11 +245,11 @@ const PUBLIC_ENDPOINTS = [
 
 function publicStatus() {
   const publicBase = String(
-    process.env.UNL_PUBLIC_BASE || process.env.UNL_BOOT_PUBLIC_BASE || 'https://ipalore.com'
+    process.env.UNL_PUBLIC_BASE || process.env.UNL_BOOT_PUBLIC_BASE || 'https://fairdump.com'
   ).replace(/\/$/, '');
   return {
     name: 'ipalore-anisette',
-    title: 'ipaLore Anisette Gateway',
+    title: 'FairDump Anisette Gateway',
     status: 'operational',
     protocol: 'anisette-v3',
     base: `${publicBase}/anisette`,
@@ -260,7 +260,7 @@ function publicStatus() {
       path: e.path,
       status: 'available',
     })),
-    note: 'Mac-ADI failover gateway for FairPlayedWork / ipaLore',
+    note: 'Mac-ADI failover gateway for FairPlayedWork / FairDump',
   };
 }
 

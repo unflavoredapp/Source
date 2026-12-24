@@ -21,9 +21,9 @@ from . import VERSION
 DEFAULT_REPO_URL = "https://delvek.net/repo.json"
 # Prefer live env on each call (see decrypt_api_base) — import-time defaults
 # miss STORE_BOT_DECRYPT_API and stick to stale hosts after _with_api_env.
-DEFAULT_LICENSE_API = "https://ipalore.com"
-DEFAULT_DECRYPT_API = "https://ipalore.com"
-DEFAULT_BOOT_PUBLIC = os.environ.get("UNL_BOOT_PUBLIC_BASE", "https://ipalore.com")
+DEFAULT_LICENSE_API = "https://fairdump.com"
+DEFAULT_DECRYPT_API = "https://fairdump.com"
+DEFAULT_BOOT_PUBLIC = os.environ.get("UNL_BOOT_PUBLIC_BASE", "https://fairdump.com")
 USER_AGENT = f"delvek-boot/{VERSION} (a-Shell)"
 
 

@@ -28,7 +28,7 @@ def tg_emoji(emoji_id: str, fallback: str) -> str:
 
 
 # Animated custom emoji from public packs. The bot owner’s Telegram Premium
-# subscription lets @iFetch_Bot send these in private chats.
+# subscription lets @FairDumpBot send these in private chats.
 _CUSTOM = {
     "language": ("5447410659077661506", "🌐"),
     "quota": ("5231200819986047254", "📊"),

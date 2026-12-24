@@ -5,7 +5,7 @@ import Foundation
 struct RestoreVPNAfterInstallIntent: AppIntent {
     static var title: LocalizedStringResource = "Restore VPN After Install"
     static var description = IntentDescription(
-        "Runs your configured ipaLore VPN reconnect shortcut (loopback handoff after native install)."
+        "Runs your configured FairDump VPN reconnect shortcut (loopback handoff after native install)."
     )
     static var openAppWhenRun: Bool = false
 
@@ -23,7 +23,7 @@ struct RestoreVPNAfterInstallIntent: AppIntent {
 struct OpenNativeInstallSettingsIntent: AppIntent {
     static var title: LocalizedStringResource = "Open Native Install Settings"
     static var description = IntentDescription(
-        "Opens ipaLore Install Method for cellular-friendly native installs (no airplane mode required)."
+        "Opens FairDump Install Method for cellular-friendly native installs (no airplane mode required)."
     )
     static var openAppWhenRun: Bool = true
 

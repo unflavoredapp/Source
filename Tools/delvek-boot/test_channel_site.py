@@ -25,7 +25,7 @@ class ChannelSiteTests(unittest.TestCase):
         dest = channel_site.publish_file(
             chat_id="-1001",
             message_id=56,
-            file_name="YouTube_v21.50.4-[iFetch_Bot].ipa",
+            file_name="YouTube_v21.50.4-[FairDumpBot].ipa",
             source=self.source,
             caption="YouTube",
             date=100,
@@ -35,7 +35,7 @@ class ChannelSiteTests(unittest.TestCase):
         self.assertTrue(dest.is_file())
         apps = json.loads((self.site / "data" / "apps.json").read_text())["apps"]
         self.assertEqual(apps[0]["id"], "-1001_56")
-        self.assertEqual(apps[0]["name"], "YouTube_v21.50.4-[iFetch_Bot].ipa")
+        self.assertEqual(apps[0]["name"], "YouTube_v21.50.4-[FairDumpBot].ipa")
         self.assertEqual(apps[0]["source"], "telegram")
 
     def test_publish_stores_bundle_and_track_identity(self) -> None:
@@ -83,7 +83,7 @@ class ChannelSiteTests(unittest.TestCase):
         channel_site.publish_file(
             chat_id="-1001",
             message_id=90,
-            file_name="Text_Me_-_Phone_Call_Texting_v3.58.0-[iFetch_Bot].ipa",
+            file_name="Text_Me_-_Phone_Call_Texting_v3.58.0-[FairDumpBot].ipa",
             source=self.source,
             title="Text Me - Phone Call Texting",
             version="3.58.0",
@@ -93,7 +93,7 @@ class ChannelSiteTests(unittest.TestCase):
         channel_site.publish_file(
             chat_id="-1001",
             message_id=90,
-            file_name="Text_Me_-_Phone_Call_Texting_v3.58.0-[iFetch_Bot].ipa",
+            file_name="Text_Me_-_Phone_Call_Texting_v3.58.0-[FairDumpBot].ipa",
             source=self.source,
             caption="Bundle ID: com.textmeinc.textme2\nVersion: 3.58.0\nPatched: no",
             site_root=self.site,

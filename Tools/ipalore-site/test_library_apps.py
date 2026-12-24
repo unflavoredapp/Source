@@ -83,16 +83,16 @@ class LibraryAppsTest(unittest.TestCase):
 
     def test_channel_filename_becomes_a_clean_title(self) -> None:
         self.assertEqual(
-            app_server._display_title("TestFlight_v3.4.4-[ipaLore]", "TestFlight_v3.4.4-[ipaLore].ipa"),
+            app_server._display_title("TestFlight_v3.4.4-[FairDump]", "TestFlight_v3.4.4-[FairDump].ipa"),
             "TestFlight",
         )
-        self.assertEqual(app_server._version_from_name("TestFlight_v3.4.4-[ipaLore].ipa"), "3.4.4")
+        self.assertEqual(app_server._version_from_name("TestFlight_v3.4.4-[FairDump].ipa"), "3.4.4")
         self.assertEqual(
-            app_server._display_title("YouTube", "YouTube21.50.4[iFetch_Bot].ipa"),
+            app_server._display_title("YouTube", "YouTube21.50.4[FairDumpBot].ipa"),
             "YouTube",
         )
-        self.assertNotIn("ipaLore", app_server._display_title("", "uNYouTube[ipaLore].ipa"))
-        self.assertNotIn("uN", app_server._display_title("", "uNYouTube[ipaLore].ipa"))
+        self.assertNotIn("FairDump", app_server._display_title("", "uNYouTube[FairDump].ipa"))
+        self.assertNotIn("uN", app_server._display_title("", "uNYouTube[FairDump].ipa"))
         self.assertEqual(
             app_server._display_title(
                 "com.apple.TestFlight 4.4.1-decrypted",
@@ -110,7 +110,7 @@ class LibraryAppsTest(unittest.TestCase):
         self.assertEqual(
             app_server._display_title(
                 "Bundle ID: com.textmeinc.textme2",
-                "Text_Me_-_Phone_Call_Texting_v3.58.0-[iFetch_Bot].ipa",
+                "Text_Me_-_Phone_Call_Texting_v3.58.0-[FairDumpBot].ipa",
             ),
             "Text Me - Phone Call Texting",
         )
@@ -177,8 +177,8 @@ class LibraryAppsTest(unittest.TestCase):
             app_server, "_testflight_job_matches", return_value=True
         ):
             row = app_server._prepare_library_row({
-                "title": "Iris_for_YouTube-[iFetch_Bot]",
-                "name": "Iris_for_YouTube-[iFetch_Bot].ipa",
+                "title": "Iris_for_YouTube-[FairDumpBot]",
+                "name": "Iris_for_YouTube-[FairDumpBot].ipa",
                 "size": 165992421,
                 "file": "/files/iris.ipa",
             })
@@ -272,7 +272,7 @@ class LibraryAppsTest(unittest.TestCase):
         channel = [{
             "id": "channel_vpn",
             "title": "LocalDevVPN",
-            "name": "LocalDevVPN_v1.3.0-[iFetch_Bot].ipa",
+            "name": "LocalDevVPN_v1.3.0-[FairDumpBot].ipa",
             "version": "1.3.0",
             "date": 300,
             "file": "/files/channel-vpn.ipa",
@@ -300,7 +300,7 @@ class LibraryAppsTest(unittest.TestCase):
             {
                 "id": "ios_yt",
                 "title": "YouTube",
-                "name": "YouTube_v21.50.4-[iFetch_Bot].ipa",
+                "name": "YouTube_v21.50.4-[FairDumpBot].ipa",
                 "version": "21.50.4",
                 "bundleId": "com.google.ios.youtube",
                 "trackId": 544007664,
@@ -387,8 +387,8 @@ class LibraryAppsTest(unittest.TestCase):
         # Channel ingest often stores only a caption filename — no store ids yet.
         channel = [{
             "id": "channel_1",
-            "title": "Nanny_Network_Child_Care_Jobs_v1.0.15-[iFetch_Bot]",
-            "name": "Nanny_Network_Child_Care_Jobs_v1.0.15-[iFetch_Bot].ipa",
+            "title": "Nanny_Network_Child_Care_Jobs_v1.0.15-[FairDumpBot]",
+            "name": "Nanny_Network_Child_Care_Jobs_v1.0.15-[FairDumpBot].ipa",
             "date": 200,
             "file": "/files/channel.ipa",
             "icon": "",

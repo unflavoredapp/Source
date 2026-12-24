@@ -77,7 +77,7 @@
     return "";
   }
   function iconOf(app) {
-    return storeIconOf(app) || "/ipalore-icon.png";
+    return storeIconOf(app) || "/fairdump-icon.png";
   }
   function safeFile(url) {
     var value = String(url || "");
@@ -179,17 +179,17 @@
     return (
       "<footer class=\"foot\">" +
         "<div class=\"brand\">" +
-          "<img src=\"/ipalore-icon.png\" alt=\"\">" +
-          "<h3>ipaLore</h3>" +
-          "<p>Decrypted IPAs from the web and the iFetch channel.</p>" +
+          "<img src=\"/fairdump-icon.png\" alt=\"\">" +
+          "<h3>FairDump</h3>" +
+          "<p>Decrypted IPAs from the web and the FairDump channel.</p>" +
         "</div>" +
         "<div><h4>TRENDING IPAS</h4><ul>" + (trending || "<li>YouTube ipa</li>") + "</ul></div>" +
         "<div><h4>CONNECT</h4><ul>" +
           "<li><a href=\"/request\">Request decrypt</a></li>" +
-          "<li><a href=\"https://t.me/iFetch_Bot\" rel=\"noopener\">Telegram bot</a></li>" +
+          "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul></div>" +
-        "<p class=\"copy\">© " + new Date().getFullYear() + " ipaLore. All rights reserved.</p>" +
+        "<p class=\"copy\">© " + new Date().getFullYear() + " FairDump. All rights reserved.</p>" +
       "</footer>"
     );
   }
@@ -211,7 +211,7 @@
           img.src = store;
           return;
         }
-        if (current.indexOf("/ipalore-icon.png") === -1) img.src = "/ipalore-icon.png";
+        if (current.indexOf("/fairdump-icon.png") === -1) img.src = "/fairdump-icon.png";
       });
     });
   }
@@ -376,7 +376,7 @@
       paintFooter(apps);
       return;
     }
-    document.title = (app.title || "App") + " — ipaLore";
+    document.title = (app.title || "App") + " — FairDump";
     var genre = app.genre || "";
     var crumbs = $("crumbs");
     if (crumbs) {
@@ -404,7 +404,7 @@
         "<div class=\"banner-row\">" +
           "<div class=\"who\">" +
             "<img id=\"detailIcon\" data-fallback" + (storeIconOf(app) ? " data-store-icon=\"" + esc(storeIconOf(app)) + "\"" : "") + " src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
-            "<div><h1>" + esc(app.title || "App") + "</h1>" + (app.bundleId ? "<p class=\"bundle-id\">" + esc(app.bundleId) + "</p>" : "") + "<p>" + esc(app.seller || "ipaLore") + "</p></div>" +
+            "<div><h1>" + esc(app.title || "App") + "</h1>" + (app.bundleId ? "<p class=\"bundle-id\">" + esc(app.bundleId) + "</p>" : "") + "<p>" + esc(app.seller || "FairDump") + "</p></div>" +
           "</div>" +
           "<div class=\"banner-side\">" +
             "<div class=\"banner-side-row\">" +
@@ -439,7 +439,7 @@
       "<div class=\"meta\">" +
         "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\">" + uiIcon("list") + "<strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
-        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
+        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/fairdump-bot.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
       "</div>" +
 ""
     bindIconFallback(root);
@@ -1127,7 +1127,7 @@
         .then(function (res) { return res.json(); })
         .then(function (data) {
           if (go && data.url) go.href = data.url;
-          if (status) status.textContent = "Waiting for @iFetch_Bot…";
+          if (status) status.textContent = "Waiting for @FairDumpBot…";
           var code = data.code;
           var tries = 0;
           var timer = setInterval(function () {
@@ -1280,7 +1280,7 @@
     if (icon) {
       icon.src = (request.artworkUrl && String(request.artworkUrl).indexOf("https://") === 0)
         ? request.artworkUrl
-        : "/ipalore-icon.png";
+        : "/fairdump-icon.png";
     }
     if ($("decryptName")) {
       $("decryptName").textContent = [request.trackName || request.query, request.versionString].filter(Boolean).join(" · ");
@@ -1460,7 +1460,7 @@
     if ($("versionIcon")) {
       $("versionIcon").src = (app.artworkUrl && String(app.artworkUrl).indexOf("https://") === 0)
         ? app.artworkUrl
-        : "/ipalore-icon.png";
+        : "/fairdump-icon.png";
     }
     renderVersionPage();
   }

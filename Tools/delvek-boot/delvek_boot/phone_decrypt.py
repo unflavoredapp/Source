@@ -66,7 +66,7 @@ def decrypt_api_base() -> str:
         raw = (os.environ.get(key) or "").strip()
         if raw:
             return raw.rstrip("/")
-    return "https://ipalore.com"
+    return "https://fairdump.com"
 
 
 def artifacts_dir() -> Path:
@@ -115,7 +115,7 @@ def resolve_working_code(preferred: str | None = None) -> tuple[str, str]:
     """Pick the decrypt loreID for this chat.
 
     Prefers a linked loreID from ``/linklore``, else ``STORE_BOT_AS_CODE``.
-    Both must be accepted by the ipaLore decrypt API (``IL-`` / ``DB-``).
+    Both must be accepted by the FairDump decrypt API (``IL-`` / ``DB-``).
     Returns ``(code, note)``.
     """
     primary = (preferred or "").strip().upper()

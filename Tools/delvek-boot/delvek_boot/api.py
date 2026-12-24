@@ -1,4 +1,4 @@
-"""HTTP client for ipaLore license/decrypt API (and legacy hosts).
+"""HTTP client for FairDump license/decrypt API (and legacy hosts).
 
 App Store search/versions prefer the license API proxy
 (`/v1/store/search`, `/v1/store/versions`), then fall back to

@@ -12,7 +12,7 @@ const BRANDS = {
   ipalore: {
     wordmark: 'IPALORE.COM',
     tagline: 'fairplay from the web',
-    defaultBase: 'https://ipalore.com'
+    defaultBase: 'https://fairdump.com'
   },
   delvek: {
     wordmark: 'DELVEK.BOT',
@@ -37,7 +37,7 @@ const TAGLINE = BRANDS.decryptTeam.tagline;
 
 function resolveBrand(brand) {
   const key = String(brand || 'ipalore');
-  if (key === 'ipalore' || key === 'ipalore.com' || key === 'ipaLore') return BRANDS.ipalore;
+  if (key === 'ipalore' || key === 'fairdump.com' || key === 'FairDump') return BRANDS.ipalore;
   if (key === 'delvek' || key === 'delvek.bot' || key === 'delvekBot') return BRANDS.delvek;
   if (key === 'airshare' || key === 'airshare.lol') return BRANDS.airshare;
   if (key === 'decryptTeam' || key === 'decrypt.team') return BRANDS.decryptTeam;

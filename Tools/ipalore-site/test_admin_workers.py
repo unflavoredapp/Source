@@ -25,7 +25,7 @@ STALE = (NOW - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 STATS.write_text(json.dumps({
     "updatedAt": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "bot": {"active": True, "username": "iFetch_Bot"},
+    "bot": {"active": True, "username": "FairDumpBot"},
     "totals": {"users": 1, "downloads": 1, "successes": 1, "decrypts": 1},
     "chats": {
         "42": {
@@ -289,7 +289,7 @@ class AdminWorkerTests(unittest.TestCase):
             '203.0.113.10 - - [21/Dec/2026:09:12:16 +0000] "GET /app?id=job_1 HTTP/1.1" 200 12 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"\n'
             '203.0.113.10 - - [21/Dec/2026:09:12:18 +0000] "GET /apps HTTP/1.1" 200 12 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"\n'
             '66.249.66.34 - - [21/Dec/2026:09:12:19 +0000] "GET / HTTP/1.1" 200 12 "-" "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"\n'
-            '104.230.219.254 - - [21/Dec/2026:09:12:20 +0000] "GET /v1/jobs/pending HTTP/1.1" 304 0 "-" "ipaLore/3.8.9 CFNetwork/3896.100.1.2.1 Darwin/27.0.0"\n'
+            '104.230.219.254 - - [21/Dec/2026:09:12:20 +0000] "GET /v1/jobs/pending HTTP/1.1" 304 0 "-" "FairDump/3.8.9 CFNetwork/3896.100.1.2.1 Darwin/27.0.0"\n'
         )
         visitor_path = TMP_PATH / "human-visitors.json"
         previous_log = app_server.ACCESS_LOG
