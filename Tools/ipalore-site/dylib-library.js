@@ -13,7 +13,7 @@ body{font:16px -apple-system,system-ui,sans-serif;background:#121212;color:#eee;
 document.body.insertAdjacentHTML('beforeend', `
 <h1>Dylib library</h1>
 <form id="form">
-  <input id="repo" value="dylibs.json" autocapitalize="off" autocorrect="off" required>
+  <input id="repo" value="dylibs.json" placeholder="JSON URL or dylibs.json" autocapitalize="off" autocorrect="off" required>
   <button>Import</button>
 </form>
 <label class="file">Import JSON file
@@ -110,12 +110,26 @@ async function loadUrl() {
   $('status').textContent = 'Loading...';
   try {
     const src = new URL($('repo').value.trim(), location.href);
-    if (src.origin !== location.origin) throw new Error('Use a JSON file hosted on this site');
-    const res = await fetch(src);
-    if (!res.ok) throw new Error('Server returned ' + res.status);
-    const data = await res.json();
+    let data;
+    let base = src;
+    if (src.origin === location.origin) {
+      const res = await fetch(src);
+      if (!res.ok) throw new Error('Server returned ' + res.status);
+      data = await res.json();
+    } else {
+      if (src.protocol !== 'https:') throw new Error('Use an https JSON URL');
+      const res = await fetch('/api/dylibs/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: src.href })
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || ('Server returned ' + res.status));
+      data = payload.data;
+      base = payload.url || src.href;
+    }
     if (id !== loadId) return;
-    show(data, src, true);
+    show(data, base, src.origin === location.origin);
   } catch (err) {
     if (id !== loadId) return;
     $('status').textContent = err.message;
