@@ -518,16 +518,6 @@
     return downloadPlatform(raw);
   }
 
-  var DEVICE_ICONS = {
-    "iPhone": "M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 15h2",
-    "iPad": "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm5 15h2",
-    "iPod": "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zm1 3h6v7H9zm3 10.2a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2z",
-    "Apple TV": "M4 6h16v10H4zm5 12h6M12 16v2",
-    "Apple Vision": "M3 10c2.2-3 5-4.5 9-4.5S18.8 7 21 10c-1.2 3.2-3.4 5-6 5-1.2 0-2.2-.6-3-1.6C11.2 14.4 10.2 15 9 15c-2.6 0-4.8-1.8-6-5z",
-    "TestFlight": "M4 12l16-7-4 14-4-5-5-2zm8 2l2 5",
-    "Apple Watch": "M9 3h6l1 3v12l-1 3H9l-1-3V6zm2 6h2"
-  };
-
   function deviceIcon(name) {
     var image = name === "iPhone" ? "iphone"
       : name === "iPad" ? "ipad"
@@ -535,11 +525,8 @@
       : name === "Apple Vision" ? "vision-ok"
       : name === "Apple Watch" ? "watch"
       : "";
-    if (image) {
-      return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
-    }
-    var path = DEVICE_ICONS[name] || DEVICE_ICONS.iPhone;
-    return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"" + path + "\"/></svg></span>";
+    if (!image) return "";
+    return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
   }
 
   function deviceIcons(names) {
