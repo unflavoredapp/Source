@@ -282,12 +282,22 @@ class DiscordBridge:
         self.bot = bot
         self.channels: dict[int, str] = {}
         self.admin_users: set[int] = set()
+        self._reply = threading.local()
 
     def remember(self, chat_id: int, channel_id: str) -> None:
         self.channels[int(chat_id)] = str(channel_id)
 
+    def _job_busy(self, chat_id: int) -> bool:
+        book = getattr(self.bot, "book", None)
+        if book is None:
+            return False
+        try:
+            return book.step(int(chat_id)) == "busy"
+        except Exception:
+            return False
+
     def emit(self, msg: Outgoing) -> int | None:
-        channel_id = self.channels.get(int(msg.chat_id))
+        channel_id = getattr(self._reply, "channel", None) or self.channels.get(int(msg.chat_id))
         if not channel_id:
             return None
         if msg.delete_message_id:
@@ -330,7 +340,9 @@ class DiscordBridge:
 
     def handle_text(self, *, channel_id: str, user: dict, text: str, message_id: str = "") -> None:
         user_id = namespaced_id(user.get("id") or 0)
-        self.remember(user_id, channel_id)
+        if not self._job_busy(user_id):
+            self.remember(user_id, channel_id)
+        self._reply.channel = str(channel_id)
         incoming = Incoming(
             chat_id=user_id,
             message_id=int(message_id or 0),
@@ -339,21 +351,29 @@ class DiscordBridge:
             first_name=str(user.get("global_name") or user.get("username") or ""),
             user_id=user_id,
         )
-        self.bot.handle(incoming)
+        try:
+            self.bot.handle(incoming)
+        finally:
+            self._reply.channel = None
 
     def handle_callback(self, *, channel_id: str, user: dict, message_id: str, custom_id: str) -> None:
         user_id = namespaced_id(user.get("id") or 0)
-        self.remember(user_id, channel_id)
-        self.bot.handle_callback(Incoming(
-            chat_id=user_id,
-            message_id=int(message_id or 0),
-            text="",
-            username=str(user.get("username") or ""),
-            first_name=str(user.get("global_name") or user.get("username") or ""),
-            user_id=user_id,
-            callback_data=custom_id,
-            callback_query_id=custom_id,
-        ))
+        if not self._job_busy(user_id):
+            self.remember(user_id, channel_id)
+        self._reply.channel = str(channel_id)
+        try:
+            self.bot.handle_callback(Incoming(
+                chat_id=user_id,
+                message_id=int(message_id or 0),
+                text="",
+                username=str(user.get("username") or ""),
+                first_name=str(user.get("global_name") or user.get("username") or ""),
+                user_id=user_id,
+                callback_data=custom_id,
+                callback_query_id=custom_id,
+            ))
+        finally:
+            self._reply.channel = None
 
 
 def _temp_download_self_test(root: Path) -> None:

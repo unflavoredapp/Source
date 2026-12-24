@@ -27,6 +27,9 @@ class _FakeAPI:
         if method == "POST":
             self.posts += 1
             self.last_post = payload
+            if isinstance(payload, dict):
+                self.last_post = dict(payload)
+                self.last_post["_channel"] = path.split("/")[2] if path.startswith("/channels/") else ""
             return {"id": "100"}
         if method == "PATCH":
             self.patches += 1
@@ -233,6 +236,34 @@ class DiscordStoreBotTest(unittest.TestCase):
             "/joingate",
         ):
             self.assertNotIn(command, text)
+
+    def test_busy_job_keeps_the_original_discord_channel(self) -> None:
+        class _Book:
+            def step(self, chat_id: int) -> str:
+                return "busy"
+
+        class _Bot:
+            book = _Book()
+
+            def handle(self, incoming) -> None:
+                return None
+
+        api = _FakeAPI()
+        bridge = discord_store_bot.DiscordBridge(api, bot=_Bot())
+        chat = discord_store_bot.namespaced_id(42)
+        bridge.remember(chat, "dm-channel")
+        bridge.handle_text(
+            channel_id="guild-channel",
+            user={"id": "42", "username": "mrzefv"},
+            text="https://apps.apple.com/app/id1",
+        )
+        self.assertEqual(bridge.channels[chat], "dm-channel")
+        bridge._reply.channel = "guild-channel"
+        bridge.emit(discord_store_bot.Outgoing(chat, "Still working on the last request."))
+        self.assertEqual((api.last_post or {}).get("_channel"), "guild-channel")
+        bridge._reply.channel = None
+        bridge.emit(discord_store_bot.Outgoing(chat, "Download link"))
+        self.assertEqual((api.last_post or {}).get("_channel"), "dm-channel")
 
     def test_discord_ids_do_not_collide_with_telegram_ids(self) -> None:
         self.assertNotEqual(discord_store_bot.namespaced_id(8488643900), 8488643900)

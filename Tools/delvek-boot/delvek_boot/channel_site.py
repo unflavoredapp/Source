@@ -94,6 +94,36 @@ def _caption_field(caption: str, label: str) -> str:
     return ""
 
 
+def publish_local_ipa(
+    source: Path,
+    *,
+    file_name: str,
+    title: str = "",
+    version: str = "",
+    bundle_id: str = "",
+    track_id: str | int = "",
+    caption: str = "",
+    site_root: Path | None = None,
+) -> Path | None:
+    """Put a decrypted IPA on the website without a Telegram channel upload."""
+    root = site_root or ingest_root() or Path("/var/www/ipalore")
+    if not source.is_file():
+        return None
+    message_id = int(time.time() * 1000)
+    return publish_file(
+        chat_id="discord",
+        message_id=message_id,
+        file_name=file_name,
+        source=source,
+        caption=caption,
+        title=title,
+        version=version,
+        bundle_id=bundle_id,
+        track_id=track_id,
+        site_root=root,
+    )
+
+
 def publish_file(
     *,
     chat_id: str,

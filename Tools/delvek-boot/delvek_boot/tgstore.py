@@ -1865,6 +1865,16 @@ class StoreBot:
         self._load_version_cache()
         self.welcome_sticker = ""
 
+    def _status_steps(self, chat: int) -> list[str]:
+        if int(chat) & (1 << 62):
+            return ["Download app", "Decrypt", "Send link"]
+        return ["Download app", "Decrypt", "Upload"]
+
+    def _deliver_detail(self, chat: int) -> str:
+        if int(chat) & (1 << 62):
+            return "Sending link…"
+        return "Uploading…"
+
     def _operator_help_text(self) -> str:
         flow = (
             "Paste an apps.apple.com URL → pick a version → VPS downloads via "
@@ -3180,7 +3190,7 @@ class StoreBot:
             if code:
                 adam = "tf-" + code.group(1)
         dest = self.out_dir / f"tf-{chat}-{int(started_at)}.ipa"
-        status = tg_status.StatusPanel(chat, self.emit, steps=["Download app", "Decrypt", "Upload"])
+        status = tg_status.StatusPanel(chat, self.emit, steps=self._status_steps(chat))
         status.start(name)
         log_lines: list[str] = []
 
@@ -3210,7 +3220,7 @@ class StoreBot:
                 meta_out=decrypt_meta,
             )
             fp_job = str(decrypt_meta.get("jobId") or "")
-            status.set_step(2, detail="Uploading…")
+            status.set_step(2, detail=self._deliver_detail(chat))
             card = lookup_app_card(adam, "US") if adam else {}
             if not card:
                 card = {"trackName": name, "bundleId": "", "platform": platform}
@@ -3634,6 +3644,57 @@ class StoreBot:
         if icon_path is None or not icon_path.is_file():
             icon_path = ipa_icon_file(deliver, self.out_dir / "icons" / f"{icon_key}.png")
 
+        # Discord cannot take a large attachment. The VPS already has the IPA,
+        # so publish it on the website and send that link. No Telegram upload.
+        if int(chat) & (1 << 62):
+            display = branded_ipa_name(
+                app_name=app_name,
+                version=version,
+                fallback=deliver.name,
+                platform=platform,
+            )
+            user_caption = build_result_caption(
+                bundle_id=bundle_id,
+                version=version,
+                min_os=min_os,
+                store_url=store_url,
+                elapsed_s=elapsed,
+                platform=platform,
+                premium=True,
+                ipa=deliver,
+                adam=adam,
+                evid=str(info.get("versionId") or info.get("evid") or ""),
+            )
+            user_keyboard = result_card_keyboard(store_url=store_url, log_id=log_id, premium=True)
+            link = ""
+            try:
+                from .channel_site import publish_local_ipa
+
+                published = publish_local_ipa(
+                    deliver,
+                    file_name=display,
+                    title=app_name,
+                    version=version,
+                    bundle_id=bundle_id,
+                    track_id=adam if str(adam).isdigit() else "",
+                    caption=user_caption,
+                )
+                if published is not None:
+                    link = "https://fairdump.com/files/" + urllib.parse.quote(published.name)
+            except Exception as exc:  # noqa: BLE001 — fall back to the short-lived link
+                print(f"discord website publish failed: {exc}", flush=True)
+            text = user_caption
+            if link:
+                text = (text + "\n" if text else "") + f"Download:\n{link}"
+            self.emit(Outgoing(
+                chat,
+                text,
+                document=None if link else deliver,
+                parse_mode="HTML",
+                reply_markup=user_keyboard,
+            ))
+            return
+
         # Preferred: Premium account uploads to staging channel → bot copies card.
         # Same adam+version is reused from channel storage (no re-upload).
         if tg_user_send.available(self.data_root) and size > 0 and not (size > tg_user_send.max_attach_bytes(self.data_root)):
@@ -3832,7 +3893,7 @@ class StoreBot:
         card = lookup_app_card(adam, country)
         phone_code = self._phone_code_for(chat)
         phone_path = self._wants_phone_decrypt(chat)
-        steps = ["Download app", "Decrypt", "Upload"]
+        steps = self._status_steps(chat)
         status = tg_status.StatusPanel(chat, self.emit, steps=steps)
         try:
             self._timeline_step(
@@ -3954,7 +4015,7 @@ class StoreBot:
                         duration_s=max(0.0, time.time() - started_at),
                         root=self.data_root,
                     )
-                    status.set_step(2, detail="Uploading…")
+                    status.set_step(2, detail=self._deliver_detail(chat))
                     self._deliver(
                         chat,
                         deliver,
@@ -4178,7 +4239,7 @@ class StoreBot:
                         duration_s=max(0.0, time.time() - decrypt_started),
                         root=self.data_root,
                     )
-                    status.set_step(2, detail="Uploading…")
+                    status.set_step(2, detail=self._deliver_detail(chat))
                     self._deliver(
                         chat,
                         deliver,
@@ -4275,7 +4336,7 @@ class StoreBot:
                     self._timeline_step(timeline, "Local decrypt", ok=True)
             except StoreFetchError as e:
                 status.set_detail(f"Offline decrypt skipped: {e}")
-            status.set_step(deliver_step, detail="Uploading…")
+            status.set_step(deliver_step, detail=self._deliver_detail(chat))
             self._deliver(
                 chat,
                 deliver,
