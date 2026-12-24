@@ -216,7 +216,7 @@
     return (
       "<footer class=\"foot\">" +
         "<div class=\"brand\">" +
-          "<img src=\"/fairdump-icon.png\" alt=\"\">" +
+          "<img src=\"/fairdump-logo.png\" alt=\"\">" +
           "<h3>FairDump</h3>" +
           "<p>Decrypted IPAs from the web and the FairDump channel.</p>" +
         "</div>" +
@@ -449,7 +449,7 @@
             "</div>" +
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
             "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
-            "<p class=\"patch-ask\">Need a Patch?</p>" +
+            "<button class=\"patch-ask\" id=\"patchAsk\" type=\"button\">Need a Patch?</button>" +
           "</div>" +
         "</div>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
@@ -473,13 +473,17 @@
           (store ? "<a class=\"fact-link\" href=\"" + esc(store) + "\" rel=\"noopener\">" + uiIcon("open") + "<span>Link</span></a>" : "<span>Link</span>") +
         "</div>" +
       "</div>" +
-      "<div class=\"meta\">" +
-        "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\">" + uiIcon("list") + "<strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
-        "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
-        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/fairdump-bot.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
+      "<div class=\"meta-row\">" +
+        "<div class=\"meta\">" +
+          "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\">" + uiIcon("list") + "<strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
+          "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
+          "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/fairdump-logo.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
+        "</div>" +
+        "<div class=\"patch-card\" id=\"patchCard\" hidden></div>" +
       "</div>" +
 ""
     bindIconFallback(root);
+    bindPatchAsk(app);
     var banner = root.querySelector(".banner");
     if (banner && wash) banner.style.backgroundImage = "url(\"" + wash.replace(/"/g, "") + "\")";
     paintFooter(apps);
@@ -660,6 +664,63 @@
     return appVersionState.versions.filter(function (row) {
       return String(row.versionId || row.versionString) === appVersionState.selected;
     })[0] || null;
+  }
+
+  function bindPatchAsk(app) {
+    var button = $("patchAsk");
+    if (!button) return;
+    button.addEventListener("click", function () { requestPatch(app); });
+  }
+
+  function requestPatch(app) {
+    var card = $("patchCard");
+    var row = selectedVersion();
+    if (!card) return;
+    card.hidden = false;
+    if (!row && !appVersionState.versions.length) {
+      card.innerHTML = "<p>Loading versions.</p>";
+      var tries = 0;
+      var wait = setInterval(function () {
+        tries += 1;
+        if (selectedVersion() || tries > 20) {
+          clearInterval(wait);
+          requestPatch(app);
+        }
+      }, 250);
+      return;
+    }
+    if (!row) {
+      card.innerHTML = "<p>Pick a version first.</p>";
+      return;
+    }
+    card.innerHTML = "<p>Putting the patch into this IPA.</p>";
+    fetch("/api/app/patch", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: app.id || "",
+        version: row.versionString || "",
+        platform: appVersionState.platform || "iphone"
+      })
+    }).then(function (res) {
+      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+    }).then(function (result) {
+      var data = result.body || {};
+      if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
+      var icon = data.icon || iconOf(app);
+      card.innerHTML =
+        "<img src=\"" + esc(icon) + "\" alt=\"\">" +
+        "<div><strong>" + esc(data.title || app.title || "App") + "</strong>" +
+        "<p>Version " + esc(data.version || row.versionString || "") + "</p>" +
+        (data.bundleId ? "<p>" + esc(data.bundleId) + "</p>" : "") +
+        "<p>Fixed: " + esc(data.fixed || "") + "</p>" +
+        "<p>" + esc(data.thanks || "Thanks mrzefv") + "</p>" +
+        (data.file ? "<a class=\"patch-download\" href=\"" + esc(data.file) + "\">Download patched IPA</a>" : "") +
+        "</div>";
+    }).catch(function (err) {
+      card.innerHTML = "<p>" + esc(err.message || "Could not patch this IPA.") + "</p>";
+    });
   }
 
   function paintVersionAction() {
