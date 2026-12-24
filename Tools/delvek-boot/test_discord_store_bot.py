@@ -89,6 +89,64 @@ class DiscordStoreBotTest(unittest.TestCase):
             self.assertEqual(snap["discordBot"]["username"], "FairDump")
             self.assertIsNone(snap["bot"]["username"])
 
+    def test_rate_limited_edit_retries_instead_of_posting(self) -> None:
+        class RateAPI(_FakeAPI):
+            def __init__(self) -> None:
+                super().__init__()
+                self.fail_once = True
+
+            def call(self, method, path, payload=None, raw=None, content_type="application/json"):
+                if method == "PATCH" and self.fail_once:
+                    self.fail_once = False
+                    self.patches += 1
+                    raise RuntimeError("Discord PATCH failed: 429 rate limited")
+                return super().call(method, path, payload, raw, content_type)
+
+        api = RateAPI()
+        bridge = discord_store_bot.DiscordBridge(api, bot=None)
+        chat = discord_store_bot.namespaced_id(42)
+        bridge.remember(chat, "chan")
+        first = bridge.emit(discord_store_bot.Outgoing(chat, "Processing"))
+        with self.assertRaises(RuntimeError):
+            bridge.emit(discord_store_bot.Outgoing(chat, "Decrypt", edit_message_id=first))
+        self.assertEqual(api.posts, 1)
+        self.assertEqual(api.patches, 1)
+
+    def test_discord_api_waits_out_a_rate_limit(self) -> None:
+        import io
+        import urllib.error
+        from unittest import mock
+
+        calls = {"n": 0}
+
+        class _Resp:
+            def read(self):
+                return b'{"id":"55"}'
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=60):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    429,
+                    "rate limited",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"message":"You are being rate limited.","retry_after":0.01}'),
+                )
+            return _Resp()
+
+        api = discord_store_bot.DiscordAPI("token")
+        with mock.patch("discord_store_bot.urllib.request.urlopen", side_effect=fake_urlopen):
+            with mock.patch("discord_store_bot.time.sleep") as slept:
+                payload = api.call("PATCH", "/channels/1/messages/2", {"content": "hi"})
+        self.assertEqual(payload, {"id": "55"})
+        self.assertEqual(calls["n"], 2)
+        self.assertTrue(slept.called)
+
     def test_discord_ids_do_not_collide_with_telegram_ids(self) -> None:
         self.assertNotEqual(discord_store_bot.namespaced_id(8488643900), 8488643900)
         self.assertEqual(

@@ -596,6 +596,11 @@
         <div class="card">
           <div class="section-title">Users</div>
           <input class="search" id="userSearch" placeholder="Search username / Discord id / chat id / license code" />
+          <div class="filters" id="userFilters">
+            <button type="button" data-user-filter="all" class="on">All</button>
+            <button type="button" data-user-filter="discord">Discord</button>
+            <button type="button" data-user-filter="telegram">Telegram</button>
+          </div>
           <div id="users"></div>
         </div>
         </section>
@@ -607,6 +612,8 @@
           <div class="section-title">Logs</div>
           <div class="filters" id="logFilters">
             <button type="button" data-log-filter="all" class="on">All</button>
+            <button type="button" data-log-filter="discord">Discord</button>
+            <button type="button" data-log-filter="telegram">Telegram</button>
             <button type="button" data-log-filter="download">Downloads</button>
             <button type="button" data-log-filter="decrypt">Decrypts</button>
             <button type="button" data-log-filter="web">Web decrypt</button>
@@ -645,6 +652,7 @@
     let view = "home";
     let phoneFilter = "all";
     let logFilter = "all";
+    let userFilter = "all";
     let webFilter = "all";
     let hitFilter = "all";
     let section = "overview";
@@ -803,6 +811,8 @@
     function matchesLogFilter(e) {
       const kind = String((e && e.kind) || "");
       if (logFilter === "all") return true;
+      if (logFilter === "discord") return e && e.source === "discord";
+      if (logFilter === "telegram") return e && e.source === "telegram";
       if (logFilter === "download") return kind.startsWith("download_");
       if (logFilter === "decrypt") return kind.startsWith("decrypt_");
       if (logFilter === "web") return kind.startsWith("web_decrypt");
@@ -1238,7 +1248,12 @@
       renderDaily(analytics.daily || []);
 
       const q = (document.getElementById("userSearch").value || "").trim().toLowerCase();
+      document.querySelectorAll("#userFilters [data-user-filter]").forEach((btn) => {
+        btn.classList.toggle("on", btn.getAttribute("data-user-filter") === userFilter);
+      });
       const chats = (data.chats || []).filter((c) => {
+        if (userFilter === "discord" && c.source !== "discord") return false;
+        if (userFilter === "telegram" && c.source === "discord") return false;
         if (!q) return true;
         const hay = [c.username, c.firstName, c.lastName, c.chatId, c.discordId, c.source, c.lastText, ...(c.loreCodes || [])]
           .map((x) => String(x || "").toLowerCase()).join(" ");
@@ -1248,7 +1263,7 @@
         ? chats.map((c) => `
             <div class="user ${c.suspended ? "suspended" : ""}" data-chat="${esc(c.chatId)}">
               <div class="name">
-                <span>${esc(displayName(c))} ${c.suspended ? '<span class="pill bad">suspended</span>' : ""}</span>
+                <span>${esc(displayName(c))} ${c.source === "discord" ? '<span class="pill">Discord</span>' : ""} ${c.suspended ? '<span class="pill bad">suspended</span>' : ""}</span>
                 <span class="count">${esc(c.decrypts || 0)} decrypts</span>
               </div>
               <div class="meta mono">${esc(identityLine(c))}</div>
@@ -1569,6 +1584,12 @@
       const btn = ev.target.closest("[data-log-filter]");
       if (!btn) return;
       logFilter = btn.getAttribute("data-log-filter") || "all";
+      if (cache) renderHome(cache);
+    });
+    document.getElementById("userFilters").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-user-filter]");
+      if (!btn) return;
+      userFilter = btn.getAttribute("data-user-filter") || "all";
       if (cache) renderHome(cache);
     });
     async function sendPhoneAction(code, type) {
