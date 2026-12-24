@@ -686,8 +686,15 @@
     return false;
   }
 
-  function patchNotice(card, title, detail) {
-    card.innerHTML = "<div><strong>" + esc(title) + "</strong><p>" + esc(detail) + "</p></div>";
+  function patchNotice(card, title, detail, icon) {
+    var mark = icon ? "<img class=\"patch-lock\" src=\"" + esc(icon) + "\" alt=\"\">" : "";
+    card.innerHTML = mark + "<div><strong>" + esc(title) + "</strong><p>" + esc(detail) + "</p></div>";
+  }
+
+  var decryptFirstDetail = "A patch can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Need a Patch again.";
+
+  function showDecryptFirst(card) {
+    patchNotice(card, "Decrypt this version first", decryptFirstDetail, "/icons/encrypted.png?v=1");
   }
 
   function requestPatch(app) {
@@ -700,11 +707,7 @@
       return;
     }
     if (row && !versionIsDecrypted(row, app)) {
-      patchNotice(
-        card,
-        "Decrypt this version first",
-        "A patch can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Need a Patch again."
-      );
+      showDecryptFirst(card);
       return;
     }
     var versionLabel = $("detailVersion");
@@ -772,7 +775,7 @@
           if (file) location.href = file;
         }).catch(function (err) {
           if (err && err.message === "decrypt-first") {
-            patchNotice(card, "Decrypt this version first", "A patch can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Need a Patch again.");
+            showDecryptFirst(card);
             return;
           }
           patchNotice(card, "Could not patch this IPA", err.message || "The patch could not be added to this version.");
@@ -781,7 +784,7 @@
     }
     patching.catch(function (err) {
       if (err && err.message === "decrypt-first") {
-        patchNotice(card, "Decrypt this version first", "A patch can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Need a Patch again.");
+        showDecryptFirst(card);
         return;
       }
       patchNotice(card, "Could not patch this IPA", err.message || "The patch could not be added to this version.");
