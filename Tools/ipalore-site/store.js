@@ -694,7 +694,7 @@
   var decryptFirstDetail = "A patch can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Need a Patch again.";
 
   function showDecryptFirst(card) {
-    patchNotice(card, "Decrypt this version first", decryptFirstDetail, "/icons/encrypted.png?v=1");
+    patchNotice(card, "Decrypt this version first", decryptFirstDetail, "/icons/encrypted.png?v=2");
   }
 
   function requestPatch(app) {
