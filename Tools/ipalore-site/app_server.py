@@ -1531,7 +1531,7 @@ def resolve_request_app(query: str, platform: str = "iphone") -> dict:
     }
 
 
-def lookup_request_app(user: dict | None, query: str, platform: str = "iphone") -> tuple:
+def lookup_request_app(user: dict | None, query: str, platform: str = "iphone", guest_id: str = "", ip: str = "") -> tuple:
     query = str(query or "").strip()
     platform = _download_platform(platform)
     if not query:
@@ -1550,7 +1550,8 @@ def lookup_request_app(user: dict | None, query: str, platform: str = "iphone") 
         },
         "versions": app["versions"],
         "platform": app.get("platform") or platform,
-        "freeDecryptsLeft": free_decrypts_left(user) if user and user.get("id") else 0,
+        "freeDecrypts": FREE_DECRYPTS if user and user.get("id") else GUEST_DECRYPTS,
+        "freeDecryptsLeft": free_decrypts_left(user) if user and user.get("id") else guest_decrypts_left(guest_id, ip),
         "unlimited": bool(user and user.get("id") and is_site_staff(user)),
         "staff": bool(user and user.get("id") and is_site_staff(user)),
         "guest": not bool(user and user.get("id")),
@@ -1842,6 +1843,10 @@ def _approvals_load() -> dict:
     if not isinstance(rows, list):
         rows = []
     data["requests"] = [row for row in rows if isinstance(row, dict)]
+    stamps = data.get("guestDecrypts")
+    if not isinstance(stamps, list):
+        stamps = []
+    data["guestDecrypts"] = [row for row in stamps if isinstance(row, dict)]
     return data
 
 
@@ -1919,8 +1924,62 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
     return found
 
 
-GUEST_REQUEST_LIMIT = 6
-GUEST_REQUEST_WINDOW_S = 24 * 3600
+GUEST_DECRYPTS = 1
+GUEST_DECRYPT_WINDOW_S = 24 * 3600
+
+
+def _guest_decrypt_stamps(data: dict) -> list[dict]:
+    cutoff = int(time.time()) - GUEST_DECRYPT_WINDOW_S
+    kept = []
+    for row in data.get("guestDecrypts") or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            at = int(row.get("at") or 0)
+        except (TypeError, ValueError):
+            continue
+        if at >= cutoff:
+            kept.append(row)
+    data["guestDecrypts"] = kept
+    return kept
+
+
+def guest_decrypts_left(guest_id: str, ip: str = "") -> int:
+    guest_id = str(guest_id or "").strip()
+    ip = str(ip or "").strip()
+    if not guest_id and not ip:
+        return GUEST_DECRYPTS
+    handle = _approval_locked()
+    try:
+        data = _approvals_load()
+        used = 0
+        for row in _guest_decrypt_stamps(data):
+            same_guest = guest_id and str(row.get("guestId") or "") == guest_id
+            same_ip = ip and str(row.get("ip") or "") == ip
+            if same_guest or same_ip:
+                used += 1
+        return max(0, GUEST_DECRYPTS - used)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _record_guest_decrypt(guest_id: str, ip: str, request_id: str) -> None:
+    handle = _approval_locked()
+    try:
+        data = _approvals_load()
+        stamps = _guest_decrypt_stamps(data)
+        stamps.append({
+            "guestId": str(guest_id or ""),
+            "ip": str(ip or ""),
+            "requestId": str(request_id or ""),
+            "at": int(time.time()),
+        })
+        data["guestDecrypts"] = stamps[-500:]
+        _approvals_save(data)
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
 
 
 def _guest_cookie_header(guest_id: str, handler: BaseHTTPRequestHandler) -> str:
@@ -1959,7 +2018,7 @@ def _guest_request_view(row: dict) -> dict:
     if job_id.startswith("job_"):
         file_url = "/v1/web/decrypt/" + job_id + "/download"
     ready = False
-    if status == "approved" and job_id:
+    if job_id and status in ("approved", "queued", "completed"):
         try:
             with urllib.request.urlopen(DECRYPT_API.rstrip("/") + "/v1/web/decrypt/" + job_id, timeout=6) as resp:
                 payload = json.loads(resp.read().decode() or "{}")
@@ -1972,7 +2031,7 @@ def _guest_request_view(row: dict) -> dict:
         "versionId": str(row.get("versionId") or ""),
         "versionString": str(row.get("versionString") or ""),
         "platform": str(row.get("platform") or "iphone"),
-        "status": "completed" if ready else ("queued" if status == "approved" else status),
+        "status": "completed" if ready else ("queued" if job_id and status in ("approved", "queued", "completed") else status),
         "jobId": job_id,
         "ready": ready,
         "file": file_url if ready else "",
@@ -2051,6 +2110,7 @@ def guest_request_version(
             "jobId": ready.get("jobId") or "",
             "versionString": chosen["versionString"],
         }
+    existing = None
     for row in _guest_rows(guest_id):
         if str(row.get("versionId") or "") != chosen["versionId"]:
             continue
@@ -2058,60 +2118,84 @@ def guest_request_version(
             continue
         if str(row.get("status") or "") in ("denied", "cancelled", "failed"):
             continue
-        view = _guest_request_view(row)
-        return 200, {"ok": True, "status": view["status"], "request": view, "file": view.get("file") or ""}
+        existing = row
+        break
+    if existing and str(existing.get("jobId") or ""):
+        view = _guest_request_view(existing)
+        return 200, {
+            "ok": True,
+            "status": "download" if view.get("ready") else view["status"],
+            "request": view,
+            "file": view.get("file") or "",
+            "jobId": view.get("jobId") or "",
+            "freeDecryptsLeft": guest_decrypts_left(guest_id, ip),
+        }
+    left = guest_decrypts_left(guest_id, ip)
+    if left <= 0:
+        return 429, {
+            "error": "Guest decrypt limit reached. Log in for 15 decrypts a day.",
+            "freeDecryptsLeft": 0,
+            "guest": True,
+        }
+    bot = bot_capacity()
+    if not bot.get("available"):
+        return 409, {"error": "The bot is not available to queue this request.", "botAvailable": False, "freeDecryptsLeft": left}
+    try:
+        queued = queue_owner_decrypt(chosen)
+    except ValueError as exc:
+        return 400, {"error": str(exc), "freeDecryptsLeft": left}
     now = int(time.time())
-    recent = 0
+    request_id = str((existing or {}).get("id") or "") or ("guest_" + secrets.token_hex(6))
     handle = _approval_locked()
     try:
         data = _approvals_load()
+        saved = None
         for row in data["requests"]:
-            if str(row.get("ip") or "") != str(ip or ""):
-                continue
-            if not row.get("guestId"):
-                continue
-            try:
-                at = int(row.get("at") or 0)
-            except (TypeError, ValueError):
-                continue
-            if at >= now - GUEST_REQUEST_WINDOW_S:
-                recent += 1
-        if recent >= GUEST_REQUEST_LIMIT:
-            return 429, {"error": "Guest request limit reached. Try again tomorrow or log in."}
-        request_id = "guest_" + secrets.token_hex(6)
-        data["requests"].insert(0, {
-            "id": request_id,
-            "userId": 0,
-            "guestId": guest_id,
-            "username": "",
-            "ip": str(ip or ""),
-            "appId": chosen.get("appId") or "",
-            "adamId": chosen["adamId"],
-            "bundleId": chosen["bundleId"],
-            "trackName": chosen["trackName"],
-            "artworkUrl": chosen["artworkUrl"],
-            "versionId": chosen["versionId"],
-            "versionString": chosen["versionString"],
-            "platform": platform,
-            "testflightInvite": chosen.get("testflightInvite") or "",
-            "status": "waiting",
-            "at": now,
-            "jobId": "",
-        })
+            if str(row.get("id") or "") == request_id:
+                saved = row
+                break
+        if saved is None:
+            saved = {
+                "id": request_id,
+                "userId": 0,
+                "guestId": guest_id,
+                "username": "",
+                "ip": str(ip or ""),
+                "appId": chosen.get("appId") or "",
+                "adamId": chosen["adamId"],
+                "bundleId": chosen["bundleId"],
+                "trackName": chosen["trackName"],
+                "artworkUrl": chosen["artworkUrl"],
+                "versionId": chosen["versionId"],
+                "versionString": chosen["versionString"],
+                "platform": platform,
+                "testflightInvite": chosen.get("testflightInvite") or "",
+            }
+            data["requests"].insert(0, saved)
+        saved["status"] = "approved"
+        saved["jobId"] = queued["jobId"]
+        saved["at"] = now
+        saved["ip"] = str(ip or saved.get("ip") or "")
         data["requests"] = data["requests"][:200]
         _approvals_save(data)
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
+    _record_guest_decrypt(guest_id, ip, request_id)
     return 200, {
         "ok": True,
-        "status": "waiting",
+        "status": "queued",
+        "jobId": queued["jobId"],
+        "freeDecryptsLeft": guest_decrypts_left(guest_id, ip),
         "request": {
             "id": request_id,
             "versionId": chosen["versionId"],
             "versionString": chosen["versionString"],
             "platform": platform,
-            "status": "waiting",
+            "status": "queued",
+            "jobId": queued["jobId"],
+            "trackName": chosen["trackName"],
+            "artworkUrl": chosen["artworkUrl"],
         },
     }
 
@@ -2742,7 +2826,7 @@ def _platform_presentation(track_id: str, platform: str, testflight: bool = Fals
     return view
 
 
-def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone", guest_id: str = "") -> tuple:
+def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone", guest_id: str = "", ip: str = "") -> tuple:
     app = _library_row(app_id)
     if not app:
         return 404, {"error": "That IPA is not in the library."}
@@ -2815,7 +2899,8 @@ def app_versions_payload(app_id: str, user: dict | None, platform: str = "iphone
         "unlimited": bool(signed_in and is_site_staff(user)),
         "staff": bool(signed_in and is_site_staff(user)),
         "founder": bool(signed_in and is_site_admin(user)),
-        "freeDecryptsLeft": free_decrypts_left(user) if signed_in else 0,
+        "freeDecrypts": FREE_DECRYPTS if signed_in else GUEST_DECRYPTS,
+        "freeDecryptsLeft": free_decrypts_left(user) if signed_in else guest_decrypts_left(guest_id, ip),
         "freeBytesLeft": free_bytes_left(user) if signed_in else 0,
         "freeBytes": FREE_DECRYPT_BYTES,
         "windowHours": 24,
@@ -5535,6 +5620,7 @@ class Handler(BaseHTTPRequestHandler):
                     user or None,
                     qs.get("platform", ["iphone"])[0],
                     guest_id,
+                    self._client_ip() if guest_id else "",
                 )
             except Exception:
                 return self._json(502, {"error": "Could not list versions for that platform."})
@@ -5672,7 +5758,7 @@ class Handler(BaseHTTPRequestHandler):
             guest_id, guest_cookie = guest_id_from(self)
             body = self._read_json() or {}
             if path == "/api/guest/request" and not body.get("versionId"):
-                status, payload = lookup_request_app(None, body.get("query"), body.get("platform"))
+                status, payload = lookup_request_app(None, body.get("query"), body.get("platform"), guest_id, self._client_ip())
                 return self._json(status, payload, guest_cookie)
             status, payload = guest_request_version(
                 guest_id,

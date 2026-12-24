@@ -929,9 +929,10 @@
         paintVersionAction();
         return;
       }
-      if (!signedIn && result.body && result.body.status === "waiting" && $("versionAction")) {
-        $("versionAction").innerHTML = actionRow("", "", "Waiting for approval");
+      if (!signedIn && result.body && result.body.jobId && $("versionAction")) {
+        $("versionAction").innerHTML = actionRow("", "", "Decrypting " + (row.versionString || ""));
         bindActionRow(row);
+        watchAppVersionJob(result.body.jobId);
         return;
       }
       loadAppVersions(app);
@@ -1360,7 +1361,8 @@
     if (!status) return;
     refreshLogin().then(function (user) {
       if (!user) {
-        status.hidden = true;
+        status.hidden = false;
+        status.textContent = "Guests get 1 decrypt a day. Log in for 15.";
         return;
       }
       fetch("/api/account/request-status", { credentials: "same-origin" })
@@ -1449,7 +1451,7 @@
     if (decryptPoll) clearInterval(decryptPoll);
     var sawProgress = false;
     function tick() {
-      fetch("/api/account/job?id=" + encodeURIComponent(jobId), { credentials: "same-origin" })
+      fetch((signedInUser ? "/api/account/job?id=" : "/api/guest/job?id=") + encodeURIComponent(jobId), { credentials: "same-origin" })
         .then(function (res) {
           return res.json().then(function (body) { return { ok: res.ok, body: body }; });
         })
@@ -1603,6 +1605,12 @@
     var current = versionState.versions.filter(function (row) { return row.isCurrent; })[0] || versionState.versions[0];
     versionState.selected = current ? String(current.versionId || current.versionString) : "";
     pick.hidden = false;
+    if ($("requestStatus")) {
+      $("requestStatus").hidden = false;
+      $("requestStatus").textContent = data.unlimited
+        ? "Unlimited decrypts"
+        : ((Number(data.freeDecryptsLeft || 0)) + " decrypt" + (Number(data.freeDecryptsLeft || 0) === 1 ? "" : "s") + " left · 24 hours");
+    }
     if ($("decryptRun")) $("decryptRun").hidden = true;
     var app = data.app || {};
     if ($("versionName")) $("versionName").textContent = app.trackName || query;
@@ -1697,20 +1705,16 @@
         }
         return;
       }
-      if (!signedInUser && result.body && result.body.status === "waiting") {
+      if (!signedInUser && result.body && result.body.status === "queued" && result.body.jobId) {
         if ($("versionPick")) $("versionPick").hidden = true;
-        var status = $("requestStatus");
-        if (status) {
-          status.hidden = false;
-          status.textContent = "Waiting for admin staff to approve.";
-        }
+        showDecryptRun(result.body.request || { jobId: result.body.jobId, trackName: ($("versionName") && $("versionName").textContent) || "", versionString: "" });
         return;
       }
       if ($("versionPick")) $("versionPick").hidden = true;
       if ($("decryptRun")) $("decryptRun").hidden = true;
       if ($("requestVersionMenu")) $("requestVersionMenu").hidden = true;
       paintRequestStatus();
-      if (document.querySelector(".apps-btn")) openAppsMenu();
+      if (signedInUser && document.querySelector(".apps-btn")) openAppsMenu();
     }).catch(function () {
       if (error) {
         error.hidden = false;
