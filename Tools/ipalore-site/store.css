@@ -635,7 +635,7 @@ button, input { font: inherit; }
   gap: 8px;
   margin-top: 4px;
 }
-.by img { width: 22px; height: 22px; border-radius: 6px; }
+.by img { width: auto; height: 36px; border-radius: 0; background: transparent; }
 .ui-icon {
   width: 18px;
   height: 18px;
@@ -751,7 +751,7 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
   grid-template-columns: 1.3fr 1fr 0.8fr;
   gap: 16px;
 }
-.foot img { width: 42px; height: 42px; border-radius: 10px; }
+.foot img { width: auto; height: 64px; border-radius: 0; background: transparent; }
 .foot h3 { margin: 10px 0 4px; font-size: 15px; }
 .foot p, .foot a, .foot li { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .foot h4 {

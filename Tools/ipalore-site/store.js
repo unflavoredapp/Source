@@ -216,7 +216,7 @@
     return (
       "<footer class=\"foot\">" +
         "<div class=\"brand\">" +
-          "<img src=\"/fairdump-icon.png\" alt=\"\">" +
+          "<img src=\"/fairdump-logo.png\" alt=\"\">" +
           "<h3>FairDump</h3>" +
           "<p>Decrypted IPAs from the web and the FairDump channel.</p>" +
         "</div>" +
@@ -476,7 +476,7 @@
       "<div class=\"meta\">" +
         "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\">" + uiIcon("list") + "<strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
-        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/fairdump-bot.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
+        "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/fairdump-logo.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
       "</div>" +
 ""
     bindIconFallback(root);
