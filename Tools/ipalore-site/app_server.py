@@ -5457,15 +5457,218 @@ def _patch_dylib() -> Path | None:
     return path if path.is_file() else None
 
 
+def _safe_library_part(value: str, fallback: str) -> str:
+    text = re.sub(r"[^A-Za-z0-9._ -]+", "_", str(value or "").strip())
+    text = re.sub(r"\s+", " ", text).strip(" ._")
+    return text[:80] or fallback
+
+
+def _library_folder(app_name: str, bundle_id: str) -> str:
+    return f"{_safe_library_part(app_name, 'App')} ({_safe_library_part(bundle_id, 'unknown')})"
+
+
 def _dylib_library_file(name: str) -> Path | None:
-    raw = urllib.parse.unquote(str(name or "")).strip()
-    if not raw or "/" in raw or "\\" in raw or raw in (".", ".."):
+    raw = urllib.parse.unquote(str(name or "")).strip().replace("\\", "/")
+    if not raw or raw.startswith("/") or raw in (".", ".."):
         return None
-    if not raw.lower().endswith(".dylib"):
+    parts = [part for part in raw.split("/") if part]
+    if not parts or len(parts) > 2 or any(part in (".", "..") for part in parts):
         return None
-    path = (PATCH_HELP_DIR / raw).resolve()
+    if not parts[-1].lower().endswith(".dylib"):
+        return None
+    folders = (DYLIB_LIBRARY_DIR,) if len(parts) == 2 else (DYLIB_LIBRARY_DIR, PATCH_HELP_DIR)
+    for folder in folders:
+        path = folder.joinpath(*parts).resolve()
+        try:
+            path.relative_to(folder.resolve())
+        except ValueError:
+            continue
+        if path.is_file():
+            return path
+    return None
+
+
+IPA_INSPECT_MAX_BYTES = 2 * 1024 * 1024 * 1024
+DYLIB_INSPECT_DIR = Path(os.environ.get("IPALORE_DYLIB_INSPECT") or "/tmp/ipalore-dylib-inspect")
+DYLIB_LIBRARY_DIR = Path(os.environ.get("IPALORE_DYLIB_LIBRARY") or "/var/lib/ipalore/dylib-library")
+DYLIB_INSPECT_LOCK = threading.Lock()
+
+
+def _safe_dylib_name(name: str) -> str | None:
+    base = Path(str(name or "").replace("\\", "/")).name
+    if not base or base in (".", "..") or "/" in base or "\\" in base:
+        return None
+    if not base.lower().endswith(".dylib"):
+        return None
+    return base
+
+
+def extract_ipa_dylibs(ipa_path: Path, dest_dir: Path) -> list[dict]:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    rows = []
+    used: set[str] = set()
+    with zipfile.ZipFile(ipa_path) as archive:
+        for info in archive.infolist():
+            member = str(info.filename or "").replace("\\", "/")
+            if not member or member.endswith("/") or not member.lower().endswith(".dylib"):
+                continue
+            if ".." in Path(member).parts:
+                continue
+            base = _safe_dylib_name(member)
+            if base is None:
+                continue
+            stored = base
+            n = 2
+            while stored.lower() in used:
+                stored = f"{base[:-6]}-{n}.dylib"
+                n += 1
+            used.add(stored.lower())
+            target = dest_dir / stored
+            with archive.open(info) as src, target.open("wb") as out:
+                shutil.copyfileobj(src, out)
+            data = target.read_bytes()
+            rows.append({
+                "name": stored,
+                "path": member,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            })
+    rows.sort(key=lambda row: row["name"].lower())
+    return rows
+
+
+def _download_public_https(url: str, dest: Path, max_bytes: int) -> str:
+    current = _public_https_url(url)
+    opener = urllib.request.build_opener(_NoRedirect)
+    for _ in range(5):
+        req = urllib.request.Request(
+            current,
+            headers={"User-Agent": "FairDump-dylib-library/1.0"},
+            method="GET",
+        )
+        try:
+            resp = opener.open(req, timeout=180)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                location = exc.headers.get("Location")
+                if not location:
+                    raise ValueError("Download redirect missing Location") from exc
+                current = _public_https_url(urllib.parse.urljoin(current, location))
+                continue
+            raise ValueError(f"Download HTTP {exc.code}") from exc
+        except urllib.error.URLError as exc:
+            raise ValueError(f"Download failed: {exc.reason}") from exc
+        with resp:
+            length = resp.headers.get("Content-Length")
+            if length and int(length) > max_bytes:
+                raise ValueError("IPA is too large")
+            written = 0
+            with dest.open("wb") as handle:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise ValueError("IPA is too large")
+                    handle.write(chunk)
+        return current
+    raise ValueError("Too many download redirects")
+
+
+def inspect_ipa_dylibs(url: str) -> dict:
+    token = hashlib.sha256(str(url or "").strip().encode()).hexdigest()[:24]
+    dest_dir = DYLIB_INSPECT_DIR / token
+    with DYLIB_INSPECT_LOCK:
+        DYLIB_INSPECT_DIR.mkdir(parents=True, exist_ok=True)
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        ipa_path = dest_dir / "download.ipa"
+        try:
+            final_url = _download_public_https(url, ipa_path, IPA_INSPECT_MAX_BYTES)
+            rows = extract_ipa_dylibs(ipa_path, dest_dir)
+        except zipfile.BadZipFile as exc:
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            raise ValueError("That download is not an IPA.") from exc
+        except Exception:
+            if dest_dir.exists():
+                shutil.rmtree(dest_dir)
+            raise
+        if not rows and ipa_path.exists():
+            shutil.rmtree(dest_dir)
+    dylibs = []
+    for row in rows:
+        dylibs.append({
+            **row,
+            "url": "/api/dylibs/extracted?id=" + token + "&name=" + urllib.parse.quote(row["name"]),
+        })
+    return {"id": token, "url": final_url, "count": len(dylibs), "dylibs": dylibs}
+
+
+def _inspect_dir(token: str) -> Path | None:
+    if not re.fullmatch(r"[0-9a-f]{24}", str(token or "")):
+        return None
+    path = (DYLIB_INSPECT_DIR / token).resolve()
     try:
-        path.relative_to(PATCH_HELP_DIR.resolve())
+        path.relative_to(DYLIB_INSPECT_DIR.resolve())
+    except ValueError:
+        return None
+    return path if path.is_dir() else None
+
+
+def discard_inspected_ipa(token: str) -> None:
+    path = _inspect_dir(token)
+    if path is not None:
+        shutil.rmtree(path)
+
+
+def add_inspected_dylibs(token: str, names: list, app_name: str = "", bundle_id: str = "") -> dict:
+    dest_dir = _inspect_dir(token)
+    if dest_dir is None:
+        raise ValueError("That downloaded app is no longer available.")
+    chosen = []
+    for name in names:
+        stored = _safe_dylib_name(str(name or ""))
+        if stored is None:
+            continue
+        source = dest_dir / stored
+        if source.is_file():
+            chosen.append(source)
+    if not chosen:
+        raise ValueError("Check at least one dylib to add.")
+    folder_name = _library_folder(app_name, bundle_id)
+    folder = DYLIB_LIBRARY_DIR / folder_name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "app.json").write_text(
+        json.dumps({"name": str(app_name or "").strip() or "App", "bundleId": str(bundle_id or "").strip()}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    added = []
+    for source in chosen:
+        target_name = source.name
+        target = folder / target_name
+        n = 2
+        while target.exists():
+            target_name = f"{source.name[:-6]}-{n}.dylib"
+            target = folder / target_name
+            n += 1
+        shutil.copyfile(source, target)
+        added.append(f"{folder_name}/{target_name}")
+    discard_inspected_ipa(token)
+    return {"added": added, "count": len(added), "deleted": True, "folder": folder_name}
+
+
+def extracted_dylib_file(token: str, name: str) -> Path | None:
+    if not re.fullmatch(r"[0-9a-f]{24}", str(token or "")):
+        return None
+    stored = _safe_dylib_name(name)
+    if stored is None:
+        return None
+    path = (DYLIB_INSPECT_DIR / token / stored).resolve()
+    try:
+        path.relative_to(DYLIB_INSPECT_DIR.resolve())
     except ValueError:
         return None
     return path if path.is_file() else None
@@ -5473,17 +5676,42 @@ def _dylib_library_file(name: str) -> Path | None:
 
 def dylib_library_manifest() -> dict:
     rows = []
+
+    def add_row(path: Path, folder_name: str = "", app_name: str = "", bundle_id: str = "") -> None:
+        data = path.read_bytes()
+        rel = f"{folder_name}/{path.name}" if folder_name else path.name
+        rows.append({
+            "name": path.name,
+            "folder": folder_name,
+            "app": app_name,
+            "bundleId": bundle_id,
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "url": "/dylibs/" + "/".join(urllib.parse.quote(part) for part in rel.split("/")),
+        })
+
+    if DYLIB_LIBRARY_DIR.is_dir():
+        for path in sorted(DYLIB_LIBRARY_DIR.iterdir(), key=lambda item: item.name.lower()):
+            if path.is_file() and path.name.lower().endswith(".dylib"):
+                add_row(path)
+            elif path.is_dir():
+                meta = {}
+                meta_path = path / "app.json"
+                if meta_path.is_file():
+                    try:
+                        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict):
+                            meta = loaded
+                    except (OSError, json.JSONDecodeError):
+                        meta = {}
+                for child in sorted(path.iterdir(), key=lambda item: item.name.lower()):
+                    if child.is_file() and child.name.lower().endswith(".dylib"):
+                        add_row(child, path.name, str(meta.get("name") or ""), str(meta.get("bundleId") or ""))
     if PATCH_HELP_DIR.is_dir():
         for path in sorted(PATCH_HELP_DIR.iterdir(), key=lambda item: item.name.lower()):
-            if not path.is_file() or not path.name.lower().endswith(".dylib"):
-                continue
-            data = path.read_bytes()
-            rows.append({
-                "name": path.name,
-                "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "url": "/dylibs/" + urllib.parse.quote(path.name),
-            })
+            if path.is_file() and path.name.lower().endswith(".dylib"):
+                add_row(path)
+    rows.sort(key=lambda row: (row.get("folder") or "", row["name"].lower()))
     return {"dylibs": rows}
 
 
@@ -5680,6 +5908,23 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             status, payload = admin_version_lookup(qs.get("q", [""])[0], qs.get("platform", ["iphone"])[0])
             return self._json(status, payload)
+        if path in ("/api/dylibs/extracted",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            stored = extracted_dylib_file(qs.get("id", [""])[0], qs.get("name", [""])[0])
+            if stored is None:
+                return self._json(404, {"error": "not found"})
+            data = stored.read_bytes()
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header(
+                "Content-Disposition",
+                'attachment; filename="' + stored.name.replace('"', "") + '"',
+            )
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path in ("/dylibs.json", "/api/dylibs.json"):
             return self._json(200, dylib_library_manifest())
         if path.startswith("/dylibs/") and path.lower().endswith(".dylib"):
@@ -5807,6 +6052,34 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json() or {}
             status, payload, cookie = login_with_password(body.get("loginId"), body.get("password"))
             return self._json(status, payload, cookie)
+        if path in ("/api/dylibs/add",):
+            body = self._read_json() or {}
+            token = str(body.get("id") or "").strip()
+            names = body.get("names") if isinstance(body.get("names"), list) else []
+            try:
+                payload = add_inspected_dylibs(
+                token,
+                names,
+                str(body.get("app") or ""),
+                str(body.get("bundleId") or ""),
+            )
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(502, {"error": "Could not add those dylibs to the library."})
+            return self._json(200, payload)
+        if path in ("/api/dylibs/inspect",):
+            body = self._read_json() or {}
+            url = str(body.get("url") or "").strip()
+            if not url:
+                return self._json(400, {"error": "Choose an app with an IPA download URL."})
+            try:
+                payload = inspect_ipa_dylibs(url)
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(502, {"error": "Could not read dylibs from that IPA."})
+            return self._json(200, payload)
         if path in ("/api/dylibs/import",):
             body = self._read_json() or {}
             url = str(body.get("url") or "").strip()

@@ -10,6 +10,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -23,6 +24,8 @@ os.environ["IPALORE_WEB_LOGIN_SECRET"] = str(TMP_PATH / "web-login-secret")
 os.environ["IPALORE_APPROVALS"] = str(TMP_PATH / "decrypt-approvals.json")
 os.environ["IPALORE_LICENSE_DB"] = str(TMP_PATH / "licenses.json")
 os.environ["IPALORE_ARTIFACTS"] = str(TMP_PATH / "artifacts")
+os.environ["IPALORE_DYLIB_INSPECT"] = str(TMP_PATH / "dylib-inspect")
+os.environ["IPALORE_DYLIB_LIBRARY"] = str(TMP_PATH / "dylib-library")
 
 import app_server  # noqa: E402
 
@@ -58,6 +61,50 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn("url.pathname.toLowerCase().endsWith('.dylib')", script)
         self.assertIn("show(data, location.href, false);", script)
         self.assertIn("loadUrl();", script)
+        self.assertIn("/api/dylibs/inspect", script)
+        self.assertIn("Open IPA", script)
+
+    def test_reads_dylibs_from_inside_an_ipa(self) -> None:
+        ipa = TMP_PATH / "sample.ipa"
+        with zipfile.ZipFile(ipa, "w") as archive:
+            archive.writestr("Payload/App.app/App", b"binary")
+            archive.writestr("Payload/App.app/Frameworks/Patch.dylib", b"dylib-bytes")
+            archive.writestr("../escape.dylib", b"nope")
+        dest = TMP_PATH / "extracted"
+        rows = app_server.extract_ipa_dylibs(ipa, dest)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["name"], "Patch.dylib")
+        self.assertEqual(rows[0]["path"], "Payload/App.app/Frameworks/Patch.dylib")
+        self.assertEqual((dest / "Patch.dylib").read_bytes(), b"dylib-bytes")
+        self.assertFalse((TMP_PATH / "escape.dylib").exists())
+
+    def test_adds_checked_dylibs_then_deletes_the_download(self) -> None:
+        token = "a" * 24
+        folder = Path(os.environ["IPALORE_DYLIB_INSPECT"]) / token
+        folder.mkdir(parents=True)
+        (folder / "download.ipa").write_bytes(b"ipa")
+        (folder / "Keep.dylib").write_bytes(b"keep-me")
+        (folder / "Skip.dylib").write_bytes(b"skip-me")
+        app_server.DYLIB_INSPECT_DIR = Path(os.environ["IPALORE_DYLIB_INSPECT"])
+        result = app_server.add_inspected_dylibs(token, ["Keep.dylib"], "Sample App", "com.example.sample")
+        folder_name = "Sample App (com.example.sample)"
+        self.assertEqual(result["added"], [f"{folder_name}/Keep.dylib"])
+        self.assertEqual(result["folder"], folder_name)
+        self.assertTrue(result["deleted"])
+        library = Path(os.environ["IPALORE_DYLIB_LIBRARY"])
+        stored = library / folder_name / "Keep.dylib"
+        self.assertEqual(stored.read_bytes(), b"keep-me")
+        self.assertFalse((library / folder_name / "Skip.dylib").exists())
+        self.assertFalse(folder.exists())
+        manifest = app_server.dylib_library_manifest()
+        match = next(row for row in manifest["dylibs"] if row["name"] == "Keep.dylib")
+        self.assertEqual(match["folder"], folder_name)
+        self.assertEqual(match["bundleId"], "com.example.sample")
+        self.assertEqual(match["url"], "/dylibs/Sample%20App%20%28com.example.sample%29/Keep.dylib")
+        self.assertEqual(app_server._dylib_library_file("Sample App (com.example.sample)/Keep.dylib"), stored)
+        stored.unlink()
+        (library / folder_name / "app.json").unlink()
+        (library / folder_name).rmdir()
 
 
 class DylibLibraryHTTPTest(unittest.TestCase):
