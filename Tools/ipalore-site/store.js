@@ -404,7 +404,7 @@
         "<div class=\"banner-row\">" +
           "<div class=\"who\">" +
             "<img id=\"detailIcon\" data-fallback" + (storeIconOf(app) ? " data-store-icon=\"" + esc(storeIconOf(app)) + "\"" : "") + " src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
-            "<div><h1>" + esc(app.title || "App") + "</h1><p>" + esc(app.seller || "ipaLore") + "</p></div>" +
+            "<div><h1>" + esc(app.title || "App") + "</h1>" + (app.bundleId ? "<p class=\"bundle-id\">" + esc(app.bundleId) + "</p>" : "") + "<p>" + esc(app.seller || "ipaLore") + "</p></div>" +
           "</div>" +
           "<div class=\"banner-side\">" +
             "<div class=\"banner-side-row\">" +
@@ -413,6 +413,7 @@
             "</div>" +
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
             "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
+            "<p class=\"patch-ask\">Need a Patch?</p>" +
           "</div>" +
         "</div>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
