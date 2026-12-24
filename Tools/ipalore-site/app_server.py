@@ -4414,7 +4414,7 @@ HUMAN_VISITOR_FILE = Path(os.environ.get("IPALORE_HUMAN_VISITORS") or (DATA / "h
 _PAGE_PATHS = {
     "/", "/app", "/apps", "/login", "/request", "/library", "/requests",
     "/settings", "/password", "/upgrade", "/redeem", "/decrypted", "/admin",
-    "/diagnostics", "/imsg",
+    "/diagnostics", "/imsg", "/dylibs",
 }
 _BOT_UA = re.compile(
     r"bot|crawl|spider|slurp|curl|wget|python|go-http|scrapy|facebookexternalhit|preview|monitor|httpclient|java/",
@@ -5451,6 +5451,36 @@ def _patch_dylib() -> Path | None:
     return path if path.is_file() else None
 
 
+def _dylib_library_file(name: str) -> Path | None:
+    raw = urllib.parse.unquote(str(name or "")).strip()
+    if not raw or "/" in raw or "\\" in raw or raw in (".", ".."):
+        return None
+    if not raw.lower().endswith(".dylib"):
+        return None
+    path = (PATCH_HELP_DIR / raw).resolve()
+    try:
+        path.relative_to(PATCH_HELP_DIR.resolve())
+    except ValueError:
+        return None
+    return path if path.is_file() else None
+
+
+def dylib_library_manifest() -> dict:
+    rows = []
+    if PATCH_HELP_DIR.is_dir():
+        for path in sorted(PATCH_HELP_DIR.iterdir(), key=lambda item: item.name.lower()):
+            if not path.is_file() or not path.name.lower().endswith(".dylib"):
+                continue
+            data = path.read_bytes()
+            rows.append({
+                "name": path.name,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "url": "/dylibs/" + urllib.parse.quote(path.name),
+            })
+    return {"dylibs": rows}
+
+
 def _ipa_path_for_file(file_url: str) -> Path | None:
     raw = str(file_url or "").strip()
     if raw.startswith("/files/"):
@@ -5644,6 +5674,24 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             status, payload = admin_version_lookup(qs.get("q", [""])[0], qs.get("platform", ["iphone"])[0])
             return self._json(status, payload)
+        if path in ("/dylibs.json", "/api/dylibs.json"):
+            return self._json(200, dylib_library_manifest())
+        if path.startswith("/dylibs/") and path.lower().endswith(".dylib"):
+            stored = _dylib_library_file(path[len("/dylibs/"):])
+            if stored is None:
+                return self._json(404, {"error": "not found"})
+            data = stored.read_bytes()
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header(
+                "Content-Disposition",
+                'attachment; filename="' + stored.name.replace('"', "") + '"',
+            )
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path in ("/api/repo", "/repo"):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             force = qs.get("refresh", ["0"])[0] in ("1", "true", "yes")

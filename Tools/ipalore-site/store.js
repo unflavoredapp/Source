@@ -223,6 +223,7 @@
         "<div><h4>TRENDING IPAS</h4><ul>" + (trending || "<li>YouTube ipa</li>") + "</ul></div>" +
         "<div><h4>CONNECT</h4><ul>" +
           "<li><a href=\"/request\">Request decrypt</a></li>" +
+          "<li><a href=\"/dylibs\">Dylib library</a></li>" +
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul>" +

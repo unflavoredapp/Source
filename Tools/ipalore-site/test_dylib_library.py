@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""The dylib library lists same-site patch files from a dylibs.json manifest."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+TMP = tempfile.TemporaryDirectory()
+TMP_PATH = Path(TMP.name)
+PATCH = TMP_PATH / "patch-help"
+PATCH.mkdir()
+os.environ["IPALORE_PATCH_HELP"] = str(PATCH)
+os.environ["IPALORE_WEB_LOGIN"] = str(TMP_PATH / "web-login.json")
+os.environ["IPALORE_WEB_LOGIN_SECRET"] = str(TMP_PATH / "web-login-secret")
+os.environ["IPALORE_APPROVALS"] = str(TMP_PATH / "decrypt-approvals.json")
+os.environ["IPALORE_LICENSE_DB"] = str(TMP_PATH / "licenses.json")
+os.environ["IPALORE_ARTIFACTS"] = str(TMP_PATH / "artifacts")
+
+import app_server  # noqa: E402
+
+
+class DylibLibraryTest(unittest.TestCase):
+    def test_manifest_lists_stored_dylib_with_checksum_and_path(self) -> None:
+        payload = b"patch-bytes"
+        stored = PATCH / "FairDumpPatch 2.dylib"
+        stored.write_bytes(payload)
+        (PATCH / "notes.txt").write_text("ignore", encoding="utf-8")
+        manifest = app_server.dylib_library_manifest()
+        self.assertEqual(len(manifest["dylibs"]), 1)
+        row = manifest["dylibs"][0]
+        self.assertEqual(row["name"], "FairDumpPatch 2.dylib")
+        self.assertEqual(row["size"], len(payload))
+        self.assertEqual(row["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(row["url"], "/dylibs/FairDumpPatch%202.dylib")
+        self.assertTrue(row["url"].endswith(".dylib"))
+        self.assertEqual(app_server._dylib_library_file("FairDumpPatch 2.dylib"), stored)
+        self.assertEqual(app_server._dylib_library_file("FairDumpPatch%202.dylib"), stored)
+        self.assertIsNone(app_server._dylib_library_file("../FairDumpPatch 2.dylib"))
+        self.assertIsNone(app_server._dylib_library_file("notes.txt"))
+
+    def test_page_loads_the_library_script(self) -> None:
+        html = Path(__file__).with_name("dylibs.html").read_text(encoding="utf-8")
+        script = Path(__file__).with_name("dylib-library.js").read_text(encoding="utf-8")
+        self.assertIn('src="/dylib-library.js"', html)
+        self.assertIn('value="dylibs.json"', script)
+        self.assertIn("src.origin !== location.origin", script)
+        self.assertIn("d.url.pathname.endsWith('.dylib')", script)
+
+
+class DylibLibraryHTTPTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        payload = b"http-patch-bytes"
+        (PATCH / "FairDumpPatch 2.dylib").write_bytes(payload)
+        cls.payload = payload
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), app_server.Handler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_manifest_and_download_stay_on_this_site(self) -> None:
+        with urllib.request.urlopen(self.base + "/dylibs.json") as res:
+            manifest = json.loads(res.read().decode())
+        self.assertEqual(manifest["dylibs"][0]["url"], "/dylibs/FairDumpPatch%202.dylib")
+        with urllib.request.urlopen(self.base + "/dylibs/FairDumpPatch%202.dylib") as res:
+            self.assertEqual(res.read(), self.payload)
+            self.assertIn("FairDumpPatch 2.dylib", res.headers.get("Content-Disposition", ""))
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            urllib.request.urlopen(self.base + "/dylibs/../FairDumpPatch%202.dylib")
+        self.assertEqual(raised.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
