@@ -4414,7 +4414,7 @@ HUMAN_VISITOR_FILE = Path(os.environ.get("IPALORE_HUMAN_VISITORS") or (DATA / "h
 _PAGE_PATHS = {
     "/", "/app", "/apps", "/login", "/request", "/library", "/requests",
     "/settings", "/password", "/upgrade", "/redeem", "/decrypted", "/admin",
-    "/diagnostics", "/imsg",
+    "/diagnostics", "/imsg", "/contents", "/dylibs",
 }
 _BOT_UA = re.compile(
     r"bot|crawl|spider|slurp|curl|wget|python|go-http|scrapy|facebookexternalhit|preview|monitor|httpclient|java/",
@@ -5438,6 +5438,30 @@ PATCH_LOCK = threading.Lock()
 PATCH_FIXED = "iCloud, app groups, Siri, and VPN"
 
 
+def _dylib_library_file(name: str) -> Path | None:
+    raw = str(name or "").strip()
+    if not raw or "/" in raw or raw in (".", "..") or not raw.lower().endswith(".dylib"):
+        return None
+    path = PATCH_HELP_DIR / raw
+    return path if path.is_file() else None
+
+
+def dylib_library() -> list[dict]:
+    """Dylibs FairDump stores for its own patch library."""
+    rows = []
+    if not PATCH_HELP_DIR.is_dir():
+        return rows
+    current = _patch_dylib()
+    for path in sorted(PATCH_HELP_DIR.glob("*.dylib"), key=lambda item: item.name.lower()):
+        rows.append({
+            "name": path.name,
+            "size": path.stat().st_size,
+            "current": bool(current and path.resolve() == current.resolve()),
+            "file": "/api/dylibs/download?name=" + urllib.parse.quote(path.name),
+        })
+    return rows
+
+
 def _patch_dylib() -> Path | None:
     meta_path = PATCH_HELP_DIR / "current.json"
     try:
@@ -5449,6 +5473,44 @@ def _patch_dylib() -> Path | None:
         return None
     path = PATCH_HELP_DIR / stored
     return path if path.is_file() else None
+
+
+CONTENTS_MAX_ENTRIES = 4000
+
+
+def app_contents(app_id: str) -> tuple:
+    """List file names inside a FairDump IPA already stored on this server."""
+    app = _library_row(app_id)
+    if not app:
+        return 404, {"error": "That IPA is not in the library."}
+    path = _ipa_path_for_file(str(app.get("file") or ""))
+    if path is None:
+        return 404, {"error": "The IPA file is missing."}
+    try:
+        with zipfile.ZipFile(path) as archive:
+            infos = archive.infolist()
+    except (zipfile.BadZipFile, OSError):
+        return 400, {"error": "That IPA could not be read."}
+    files = []
+    truncated = False
+    for info in infos:
+        name = str(info.filename or "")
+        if not name or name.endswith("/"):
+            continue
+        if len(files) >= CONTENTS_MAX_ENTRIES:
+            truncated = True
+            break
+        files.append({"path": name, "size": max(0, int(info.file_size or 0))})
+    files.sort(key=lambda row: row["path"].lower())
+    return 200, {
+        "ok": True,
+        "id": str(app.get("id") or ""),
+        "title": str(app.get("title") or "App"),
+        "version": str(app.get("version") or ""),
+        "count": len(files),
+        "truncated": truncated,
+        "files": files,
+    }
 
 
 def _ipa_path_for_file(file_url: str) -> Path | None:
@@ -5595,6 +5657,28 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/apps", "/apps"):
             apps = library_apps()
             return self._json(200, {"apps": apps, "count": len(apps)})
+        if path in ("/api/app/contents",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            status, payload = app_contents(qs.get("id", [""])[0])
+            return self._json(status, payload)
+        if path in ("/api/dylibs",):
+            rows = dylib_library()
+            return self._json(200, {"dylibs": rows, "count": len(rows)})
+        if path in ("/api/dylibs/download",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            dylib = _dylib_library_file(qs.get("name", [""])[0])
+            if dylib is None:
+                return self._json(404, {"error": "That dylib is not in the library."})
+            data = dylib.read_bytes()
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", 'attachment; filename="' + dylib.name.replace('"', "") + '"')
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path in ("/api/app/version-icon",):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             png = version_icon_png(qs.get("job", [""])[0])
@@ -5744,6 +5828,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._record_hit()
         if path in ("/api/telegram/webhook", "/telegram/webhook"):
             return self._telegram_webhook()
+        if path in ("/api/repo/import",):
+            body = self._read_json() or {}
+            url = str(body.get("url") or "").strip()
+            if not url:
+                return self._json(400, {"error": "Enter a repo JSON URL."})
+            try:
+                catalog = build_repo_catalog(url)
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(502, {"error": "Could not load that repo JSON."})
+            return self._json(200, catalog)
         if path in ("/api/login/start",):
             return self._json(200, start_web_login())
         if path in ("/api/login/logout",):

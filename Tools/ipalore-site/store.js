@@ -223,6 +223,8 @@
         "<div><h4>TRENDING IPAS</h4><ul>" + (trending || "<li>YouTube ipa</li>") + "</ul></div>" +
         "<div><h4>CONNECT</h4><ul>" +
           "<li><a href=\"/request\">Request decrypt</a></li>" +
+          "<li><a href=\"/contents\">App files</a></li>" +
+          "<li><a href=\"/dylibs\">Dylib library</a></li>" +
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul>" +
@@ -2017,6 +2019,190 @@
       });
   }
 
+  function fileSizeLabel(bytes) {
+    var size = Number(bytes) || 0;
+    if (size < 1024) return size + " B";
+    if (size < 1024 * 1024) return (size / 1024).toFixed(1).replace(/\.0$/, "") + " KB";
+    return (size / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
+  }
+
+  function renderDylibs() {
+    var list = $("dylibList");
+    var empty = $("dylibEmpty");
+    fetch("/api/dylibs").then(function (res) { return res.json(); }).then(function (data) {
+      var rows = Array.isArray(data.dylibs) ? data.dylibs : [];
+      if (list) {
+        list.innerHTML = rows.map(function (row) {
+          var note = fileSizeLabel(row.size) + (row.current ? " · Current patch" : "");
+          return "<div class=\"dylib-item\"><span><strong>" + esc(row.name || "Dylib") + "</strong><small>" + esc(note) + "</small></span><a href=\"" + esc(row.file || "#") + "\">Download</a></div>";
+        }).join("");
+      }
+      if (empty) empty.hidden = rows.length > 0;
+    }).catch(function () {
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = "Could not load the dylib library.";
+      }
+    });
+  }
+
+  function renderContents() {
+    var appsBox = $("contentsApps");
+    var list = $("contentsList");
+    var empty = $("contentsEmpty");
+    var filter = $("contentsFilter");
+    var files = [];
+    function paintFiles() {
+      if (!list) return;
+      var q = ((filter && filter.value) || "").trim().toLowerCase();
+      var rows = files.filter(function (row) {
+        return !q || String(row.path || "").toLowerCase().indexOf(q) >= 0;
+      });
+      list.innerHTML = rows.map(function (row) {
+        var path = String(row.path || "");
+        var label = path.split("/").pop() === "FairDumpPatch.dylib"
+          ? "<a href=\"/dylibs\">" + esc(path) + "</a>"
+          : esc(path);
+        return "<li><span>" + label + "</span><small>" + esc(fileSizeLabel(row.size)) + "</small></li>";
+      }).join("");
+      if (empty) {
+        empty.hidden = rows.length > 0;
+        empty.textContent = files.length ? "No files match that filter." : "Choose an app.";
+      }
+    }
+    function showImportedApp(app) {
+      var title = app.name || "App";
+      var version = String(app.version || "");
+      if (version && title.indexOf(version) < 0) title += " " + version;
+      if ($("contentsTitle")) $("contentsTitle").textContent = title;
+      files = [];
+      if (list) list.innerHTML = "";
+      if ($("contentsCount")) {
+        $("contentsCount").textContent = [app.developer, app.version, app.bundleIdentifier].filter(Boolean).join(" · ");
+      }
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = "This repo app is not a stored FairDump IPA, so its files are not listed.";
+      }
+      if ($("contentsDownload")) $("contentsDownload").hidden = true;
+      if (appsBox) {
+        appsBox.querySelectorAll("button").forEach(function (button) {
+          button.classList.toggle("on", button.getAttribute("data-import") === String(app.bundleIdentifier || app.name || ""));
+        });
+      }
+    }
+    function showApp(app) {
+      var title = app.title || "App";
+      var version = String(app.version || "");
+      if (version && title.indexOf(version) < 0) title += " " + version;
+      if ($("contentsTitle")) $("contentsTitle").textContent = title;
+      if ($("contentsCount")) $("contentsCount").textContent = "Loading files…";
+      var download = $("contentsDownload");
+      var downloadLink = $("contentsDownloadLink");
+      var fileUrl = String(app.file || "");
+      if (download && downloadLink && fileUrl.indexOf("/files/") === 0) {
+        download.hidden = false;
+        downloadLink.href = fileUrl;
+      } else if (download) {
+        download.hidden = true;
+      }
+      if (window.matchMedia && window.matchMedia("(max-width: 720px)").matches && $("contentsTitle")) {
+        $("contentsTitle").scrollIntoView({ block: "start" });
+      }
+      files = [];
+      paintFiles();
+      if (appsBox) {
+        appsBox.querySelectorAll("button").forEach(function (button) {
+          button.classList.toggle("on", button.getAttribute("data-id") === String(app.id || ""));
+        });
+      }
+      fetch("/api/app/contents?id=" + encodeURIComponent(app.id || ""))
+        .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (result) {
+          if (!result.ok) throw new Error((result.body && result.body.error) || "Could not read that IPA.");
+          files = Array.isArray(result.body.files) ? result.body.files : [];
+          if ($("contentsCount")) {
+            $("contentsCount").textContent = files.length + (files.length === 1 ? " file" : " files") + (result.body.truncated ? " shown" : "");
+          }
+          paintFiles();
+        }).catch(function (err) {
+          files = [];
+          if ($("contentsCount")) $("contentsCount").textContent = "";
+          if (empty) {
+            empty.hidden = false;
+            empty.textContent = err.message || "Could not read that IPA.";
+          }
+          if (list) list.innerHTML = "";
+        });
+    }
+    fetch("/api/apps").then(function (res) { return res.json(); }).then(function (data) {
+      apps = Array.isArray(data.apps) ? data.apps : [];
+      if (appsBox) {
+        appsBox.innerHTML = apps.map(function (app) {
+          return "<button type=\"button\" data-id=\"" + esc(app.id || "") + "\"><strong>" + esc(app.title || "App") + "</strong><small>" + esc(app.version || "") + "</small></button>";
+        }).join("");
+        appsBox.querySelectorAll("button").forEach(function (button) {
+          button.addEventListener("click", function () {
+            var id = button.getAttribute("data-id") || "";
+            var app = apps.filter(function (row) { return String(row.id) === id; })[0];
+            if (app) showApp(app);
+          });
+        });
+      }
+      paintFooter(apps);
+      var first = apps[0];
+      if (first) showApp(first);
+      else if (empty) {
+        empty.hidden = false;
+        empty.textContent = "No apps are in the library.";
+      }
+    }).catch(function () {
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = "Could not load apps.";
+      }
+    });
+    if (filter && !filter.getAttribute("data-bound")) {
+      filter.setAttribute("data-bound", "1");
+      filter.addEventListener("input", paintFiles);
+    }
+    var importForm = $("repoImportForm");
+    if (importForm && !importForm.getAttribute("data-bound")) {
+      importForm.setAttribute("data-bound", "1");
+      importForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var url = (($("repoImportUrl") || {}).value || "").trim();
+        var status = $("repoImportStatus");
+        if (status) status.textContent = "Loading repo…";
+        fetch("/api/repo/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: url })
+        }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+          .then(function (result) {
+            if (!result.ok) throw new Error((result.body && result.body.error) || "Could not load that repo JSON.");
+            var rows = Array.isArray(result.body.apps) ? result.body.apps : [];
+            if (status) status.textContent = (result.body.name || "Repo") + " · " + rows.length + (rows.length === 1 ? " app" : " apps");
+            if (!appsBox) return;
+            appsBox.innerHTML = rows.map(function (app) {
+              var key = app.bundleIdentifier || app.name || "";
+              return "<button type=\"button\" data-import=\"" + esc(key) + "\"><strong>" + esc(app.name || "App") + "</strong><small>" + esc(app.version || "") + "</small></button>";
+            }).join("");
+            appsBox.querySelectorAll("button").forEach(function (button) {
+              button.addEventListener("click", function () {
+                var key = button.getAttribute("data-import") || "";
+                var app = rows.filter(function (row) { return String(row.bundleIdentifier || row.name || "") === key; })[0];
+                if (app) showImportedApp(app);
+              });
+            });
+            if (rows[0]) showImportedApp(rows[0]);
+          }).catch(function (err) {
+            if (status) status.textContent = err.message || "Could not load that repo JSON.";
+          });
+      });
+    }
+  }
+
   function renderSettings(user) {
     if ($("settingsUser")) $("settingsUser").textContent = loginLabel(user);
     if ($("settingsLoginId") || $("settingsPassword") || $("settingsLibrary") || $("settingsRequests")) {
@@ -2088,6 +2274,8 @@
     paintRegisteredUsers();
     if (page === "request") renderRequest();
     if (page === "diagnostics") renderDiagnostics();
+    if (page === "contents") renderContents();
+    if (page === "dylibs") renderDylibs();
     if (page === "library") renderLibrary();
     if (page === "requests") renderRequests();
     if (page === "settings" || page === "password") requireAccount(renderSettings);
@@ -2098,7 +2286,7 @@
       if (page === "home") renderHome();
       else if (page === "apps") renderApps();
       else if (page === "app") renderApp();
-      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg") paintFooter(apps);
+      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg" || page === "contents" || page === "dylibs") paintFooter(apps);
     }).catch(function () {
       var empty = $("empty") || $("recent");
       if (empty) empty.textContent = "Library unavailable.";
