@@ -455,6 +455,7 @@
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
             "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
             "<button class=\"patch-ask\" id=\"patchAsk\" type=\"button\">Need a Patch?</button>" +
+            "<button class=\"patch-ask\" id=\"tweakAsk\" type=\"button\">Tweak it</button>" +
           "</div>" +
         "</div>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
@@ -489,6 +490,7 @@
 ""
     bindIconFallback(root);
     bindPatchAsk(app);
+    bindTweakAsk(app);
     var banner = root.querySelector(".banner");
     if (banner && wash) banner.style.backgroundImage = "url(\"" + wash.replace(/"/g, "") + "\")";
     paintFooter(apps);
@@ -668,6 +670,12 @@
     button.addEventListener("click", function () { requestPatch(app); });
   }
 
+  function bindTweakAsk(app) {
+    var button = $("tweakAsk");
+    if (!button) return;
+    button.addEventListener("click", function () { requestTweak(app); });
+  }
+
   function versionIsDecrypted(row, app) {
     if (!row) return false;
     var quota = appVersionState.quota || {};
@@ -688,9 +696,10 @@
   }
 
   var decryptFirstDetail = "A patch can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Need a Patch again.";
+  var tweakDecryptFirstDetail = "A tweak can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Tweak it again.";
 
-  function showDecryptFirst(card) {
-    patchNotice(card, "Decrypt this version first", decryptFirstDetail, "/icons/encrypted.png?v=2");
+  function showDecryptFirst(card, detail) {
+    patchNotice(card, "Decrypt this version first", detail || decryptFirstDetail, "/icons/encrypted.png?v=2");
   }
 
   function requestPatch(app) {
@@ -784,6 +793,102 @@
         return;
       }
       patchNotice(card, "Could not patch this IPA", err.message || "The patch could not be added to this version.");
+    });
+  }
+
+  function requestTweak(app) {
+    var card = $("patchCard");
+    var row = selectedVersion();
+    if (!card) return;
+    card.hidden = false;
+    if (!row && appVersionState.versions.length) {
+      patchNotice(card, "Pick a version first", "Choose the version you want to tweak from the version list.");
+      return;
+    }
+    if (row && !versionIsDecrypted(row, app)) {
+      showDecryptFirst(card, tweakDecryptFirstDetail);
+      return;
+    }
+    var versionLabel = $("detailVersion");
+    var versionText = (row && row.versionString) || (versionLabel && versionLabel.textContent) || app.version || "";
+    var icon = (row && row.icon) || iconOf(app);
+    card.innerHTML =
+      "<img src=\"" + esc(icon) + "\" alt=\"\">" +
+      "<div><strong>" + esc(app.title || "App") + "</strong>" +
+      "<p>Version " + esc(versionText) + "</p>" +
+      (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
+      "<p id=\"tweakDylibs\">Adding acquired dylibs</p>" +
+      "<a class=\"patch-download\" href=\"#\" id=\"tweakDownload\">Download tweaked IPA</a>" +
+      "</div>";
+    var download = $("tweakDownload");
+    var readyFile = "";
+    function startTweak(version) {
+      return fetch("/api/app/tweak", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: app.id || "",
+          version: version,
+          platform: appVersionState.platform || "iphone"
+        })
+      }).then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+      }).then(function (result) {
+        var data = result.body || {};
+        if (!result.ok) throw new Error(data.error || "Could not tweak this IPA.");
+        readyFile = data.file || "";
+        if (download && readyFile) download.setAttribute("href", readyFile);
+        var names = Array.isArray(data.dylibs) ? data.dylibs : [];
+        var line = $("tweakDylibs");
+        if (line) line.textContent = names.length ? names.join(", ") : "Acquired dylibs";
+        return readyFile;
+      });
+    }
+    var tweaking;
+    if (row) {
+      tweaking = startTweak(row.versionString || versionText);
+    } else {
+      tweaking = new Promise(function (resolve, reject) {
+        var tries = 0;
+        var wait = setInterval(function () {
+          tries += 1;
+          var ready = selectedVersion();
+          if (ready) {
+            clearInterval(wait);
+            if (!versionIsDecrypted(ready, app)) {
+              reject(new Error("decrypt-first"));
+              return;
+            }
+            startTweak(ready.versionString || versionText).then(resolve, reject);
+          } else if (tries > 40) {
+            clearInterval(wait);
+            reject(new Error("Could not tweak this IPA."));
+          }
+        }, 100);
+      });
+    }
+    if (download) {
+      download.addEventListener("click", function (event) {
+        if (readyFile) return;
+        event.preventDefault();
+        tweaking.then(function (file) {
+          if (file) location.href = file;
+        }).catch(function (err) {
+          if (err && err.message === "decrypt-first") {
+            showDecryptFirst(card, tweakDecryptFirstDetail);
+            return;
+          }
+          patchNotice(card, "Could not tweak this IPA", err.message || "The acquired dylibs could not be added to this version.");
+        });
+      });
+    }
+    tweaking.catch(function (err) {
+      if (err && err.message === "decrypt-first") {
+        showDecryptFirst(card, tweakDecryptFirstDetail);
+        return;
+      }
+      patchNotice(card, "Could not tweak this IPA", err.message || "The acquired dylibs could not be added to this version.");
     });
   }
 

@@ -139,12 +139,44 @@ def _executable(bundle: Path) -> Path:
     return exe
 
 
+def _chosen_dylibs(dylibs: list[Path]) -> list[Path]:
+    chosen: list[Path] = []
+    seen: set[str] = set()
+    for dylib in dylibs:
+        if not dylib.is_file():
+            raise RuntimeError("tweak dylib is missing")
+        name = dylib.name
+        if not name.lower().endswith(".dylib") or "/" in name or "\\" in name or name in (".", ".."):
+            raise RuntimeError("tweak dylib name is not allowed")
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        chosen.append(dylib)
+    if not chosen:
+        raise RuntimeError("no tweak dylibs")
+    return chosen
+
+
 def inject_ipa(ipa: Path, dylib: Path, dest: Path) -> Path:
     """Write a new IPA with the dylib inside the app and its extensions."""
     if not ipa.is_file():
         raise RuntimeError("decrypted IPA is missing")
     if not dylib.is_file():
         raise RuntimeError("patch dylib is missing")
+    return _inject_ipa_files(ipa, [(dylib, DYLIB_NAME, LOAD_PATH)], dest)
+
+
+def inject_ipa_dylibs(ipa: Path, dylibs: list[Path], dest: Path) -> Path:
+    """Write a new IPA with each acquired dylib loaded from the app and its extensions."""
+    if not ipa.is_file():
+        raise RuntimeError("decrypted IPA is missing")
+    chosen = _chosen_dylibs(dylibs)
+    files = [(dylib, dylib.name, "@rpath/" + dylib.name) for dylib in chosen]
+    return _inject_ipa_files(ipa, files, dest)
+
+
+def _inject_ipa_files(ipa: Path, files: list[tuple[Path, str, str]], dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="patch-help-") as tmp:
         root = Path(tmp)
@@ -156,9 +188,12 @@ def inject_ipa(ipa: Path, dylib: Path, dest: Path) -> Path:
         for bundle in _app_dirs(payload):
             frameworks = bundle / "Frameworks"
             frameworks.mkdir(exist_ok=True)
-            shutil.copy2(dylib, frameworks / DYLIB_NAME)
             exe = _executable(bundle)
-            exe.write_bytes(inject_macho(exe.read_bytes()))
+            data = exe.read_bytes()
+            for source, stored_name, load_path in files:
+                shutil.copy2(source, frameworks / stored_name)
+                data = inject_macho(data, load_path=load_path)
+            exe.write_bytes(data)
             signature = bundle / "_CodeSignature"
             if signature.is_dir():
                 shutil.rmtree(signature)

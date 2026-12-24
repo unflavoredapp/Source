@@ -471,6 +471,8 @@ button, input { font: inherit; }
 }
 .banner-side .patch-ask {
   position: relative;
+  display: block;
+  width: 100%;
   margin: 2px 0 0;
   padding: 0;
   border: 0;
