@@ -25,6 +25,7 @@ os.environ["IPALORE_APPROVALS"] = str(TMP_PATH / "decrypt-approvals.json")
 os.environ["IPALORE_LICENSE_DB"] = str(TMP_PATH / "licenses.json")
 os.environ["IPALORE_ARTIFACTS"] = str(TMP_PATH / "artifacts")
 os.environ["IPALORE_DYLIB_INSPECT"] = str(TMP_PATH / "dylib-inspect")
+os.environ["IPALORE_DYLIB_LIBRARY"] = str(TMP_PATH / "dylib-library")
 
 import app_server  # noqa: E402
 
@@ -76,6 +77,23 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertEqual(rows[0]["path"], "Payload/App.app/Frameworks/Patch.dylib")
         self.assertEqual((dest / "Patch.dylib").read_bytes(), b"dylib-bytes")
         self.assertFalse((TMP_PATH / "escape.dylib").exists())
+
+    def test_adds_checked_dylibs_then_deletes_the_download(self) -> None:
+        token = "a" * 24
+        folder = Path(os.environ["IPALORE_DYLIB_INSPECT"]) / token
+        folder.mkdir(parents=True)
+        (folder / "download.ipa").write_bytes(b"ipa")
+        (folder / "Keep.dylib").write_bytes(b"keep-me")
+        (folder / "Skip.dylib").write_bytes(b"skip-me")
+        app_server.DYLIB_INSPECT_DIR = Path(os.environ["IPALORE_DYLIB_INSPECT"])
+        result = app_server.add_inspected_dylibs(token, ["Keep.dylib"])
+        self.assertEqual(result["added"], ["Keep.dylib"])
+        self.assertTrue(result["deleted"])
+        library = Path(os.environ["IPALORE_DYLIB_LIBRARY"])
+        self.assertEqual((library / "Keep.dylib").read_bytes(), b"keep-me")
+        self.assertFalse((library / "Skip.dylib").exists())
+        self.assertFalse(folder.exists())
+        (library / "Keep.dylib").unlink()
 
 
 class DylibLibraryHTTPTest(unittest.TestCase):

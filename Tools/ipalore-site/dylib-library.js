@@ -9,6 +9,9 @@ body{font:16px -apple-system,system-ui,sans-serif;background:#121212;color:#eee;
   .meta{color:#999;font-size:13px;margin:6px 0 12px}
   .file{display:block;margin-top:10px;color:#999;font-size:13px}
   #file{display:block;width:100%;margin-top:6px;box-sizing:border-box}
+  .pick{display:flex;gap:10px;align-items:flex-start}
+  .pick input{width:auto;flex:none;margin-top:4px}
+  #add{margin-top:12px}
 </style>`);
 document.body.insertAdjacentHTML('beforeend', `
 <h1>Dylib library</h1>
@@ -22,12 +25,14 @@ document.body.insertAdjacentHTML('beforeend', `
 <p id="status"></p>
 <input id="filter" placeholder="Filter files..." style="width:100%;box-sizing:border-box">
 <div id="list"></div>
+<button id="add" type="button" hidden>Add checked to library</button>
 `);
 
 const $ = id => document.getElementById(id);
 let items = [];
 let loadId = 0;
 let view = 'dylibs';
+let inspectId = '';
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -55,12 +60,24 @@ function render() {
       }
       const link = el('a', 'Download', 'dl');
       link.href = i.url;
-      card.append(
+      const body = el('div', '');
+      body.append(
         el('strong', i.name),
         el('div', `${i.version} · ${(i.size / 1024).toFixed(0)} KB · ${i.license}`, 'meta'),
         el('div', i.digest, 'meta'),
         link
       );
+      if (i.pick) {
+        const row = el('div', '', 'pick');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = !!i.checked;
+        box.addEventListener('change', () => { i.checked = box.checked; });
+        row.append(box, body);
+        card.append(row);
+      } else {
+        card.append(body);
+      }
       return card;
     }));
 }
@@ -125,8 +142,11 @@ async function openApp(app) {
     if (!res.ok) throw new Error(payload.error || ('Server returned ' + res.status));
     if (id !== loadId) return;
     view = 'dylibs';
+    inspectId = payload.id || '';
     items = (payload.dylibs || []).map(row => ({
       kind: 'dylib',
+      pick: true,
+      checked: true,
       name: String(row.name),
       version: app.version || '?',
       size: row.size || 0,
@@ -134,9 +154,10 @@ async function openApp(app) {
       digest: row.sha256 || row.path || 'No checksum available',
       url: row.url
     }));
+    $('add').hidden = !items.length;
     $('status').textContent = items.length
       ? `${items.length} dylibs in ${app.name}`
-      : `No dylibs in ${app.name}`;
+      : `No dylibs in ${app.name}. App deleted.`;
     render();
   } catch (err) {
     if (id !== loadId) return;
@@ -169,6 +190,8 @@ function show(data, src, sameSiteOnly) {
       url: url.href
     }];
   });
+  inspectId = '';
+  $('add').hidden = true;
   if (dylibs.length) {
     view = 'dylibs';
     items = dylibs;
@@ -237,5 +260,29 @@ $('file').addEventListener('change', async () => {
 });
 
 $('filter').addEventListener('input', render);
+$('add').addEventListener('click', async () => {
+  const names = items.filter(i => i.pick && i.checked).map(i => i.name);
+  if (!names.length) {
+    $('status').textContent = 'Check at least one dylib to add.';
+    return;
+  }
+  $('status').textContent = 'Adding to library...';
+  try {
+    const res = await fetch('/api/dylibs/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: inspectId, names })
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.error || ('Server returned ' + res.status));
+    inspectId = '';
+    $('add').hidden = true;
+    $('repo').value = 'dylibs.json';
+    await loadUrl();
+    $('status').textContent = `Added ${payload.count} ${payload.count === 1 ? 'dylib' : 'dylibs'}. App deleted.`;
+  } catch (err) {
+    $('status').textContent = err.message;
+  }
+});
 loadUrl();
 })();
