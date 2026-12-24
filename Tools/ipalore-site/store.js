@@ -123,15 +123,6 @@
     if (!n) return "—";
     return String(Math.max(1, Math.round(n / (1024 * 1024))));
   }
-  function stars(rating) {
-    var n = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
-    return "★★★★★".slice(0, n) + "☆☆☆☆☆".slice(0, 5 - n);
-  }
-  function ratings(count) {
-    var n = Number(count) || 0;
-    if (!n) return "";
-    return n.toLocaleString("en-US") + " ratings";
-  }
   function params() { return new URLSearchParams(location.search); }
   function genreKey(value) {
     return String(value || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim();
@@ -418,12 +409,10 @@
           "<div class=\"banner-side\">" +
             "<div class=\"banner-side-row\">" +
               "<button class=\"library-icon\" id=\"libraryAdd\" type=\"button\" aria-label=\"Favorite\" title=\"Favorite\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M12 20s-7-4.4-7-9.2C5 8 6.8 6.4 9 6.4c1.3 0 2.4.6 3 1.6.6-1 1.7-1.6 3-1.6 2.2 0 4 1.6 4 4.4C19 15.6 12 20 12 20z\"/></svg></button>" +
-              "<div class=\"score\">" +
-                "<div class=\"stars\" aria-label=\"" + esc(String(app.rating || "")) + " stars\">" + stars(app.rating) + "</div>" +
-                "<small>" + esc(ratings(app.ratingCount)) + "</small>" +
-              "</div>" +
+              "<a class=\"verify-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">App Verification</a>" +
             "</div>" +
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
+            "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
           "</div>" +
         "</div>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
@@ -450,9 +439,7 @@
       "<div class=\"meta\">" +
         "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\">" + uiIcon("list") + "<strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
         "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
-        "<p><small>Compatibility</small><strong id=\"detailCompat\">" + esc(compat) + "</strong></p>" +
         "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/icon.png?v=ifetch\" alt=\"\"><strong>iFetch_Bot</strong></span></p>" +
-        "<p><a class=\"diag-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">Decrypt diagnostics</a></p>" +
       "</div>" +
 ""
     bindIconFallback(root);
@@ -543,18 +530,9 @@
       $("deviceLine").innerHTML = deviceHtml;
       $("deviceLine").setAttribute("data-painted", deviceHtml);
     }
-    if ($("detailCompat")) {
+    if ($("deviceCompat")) {
       var compat = view.compat || (platform === "appletv" ? "tvOS" : platform === "visionos" ? "visionOS" : platform === "ipad" ? "iPadOS" : platform === "watchos" ? "watchOS" : platform === "testflight" ? "TestFlight" : (app.minOs ? ("iOS or iPadOS " + app.minOs + "+") : "iOS"));
-      var compatIcon = platform === "visionos" ? "vision"
-        : platform === "appletv" ? "tv"
-        : platform === "ipad" ? "ipad-grid"
-        : platform === "watchos" ? "watch"
-        : "iphone-switch";
-      var compatHtml = uiIcon(compatIcon) + deviceIcons(devices) + "<span>" + esc(compat) + "</span>";
-      if ($("detailCompat").getAttribute("data-painted") !== compatHtml) {
-        $("detailCompat").innerHTML = compatHtml;
-        $("detailCompat").setAttribute("data-painted", compatHtml);
-      }
+      if ($("deviceCompat").textContent !== compat) $("deviceCompat").textContent = compat;
     }
     var shots = Array.isArray(view.screenshots) ? view.screenshots.filter(function (url) {
       return String(url).indexOf("https://") === 0;
