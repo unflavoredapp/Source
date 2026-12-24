@@ -2069,9 +2069,11 @@ class StoreBot:
         return False
 
     def _emit_welcome(self, chat: int, *, for_start: bool, sticker: bool = False) -> None:
-        # /help always lists operator commands for admins.
-        # /start only does when /welcomehelp on (default off).
-        use_ops = store_accounts.is_admin_chat(chat) and (
+        # Telegram /help lists operator commands for admins.
+        # Discord /help stays on the public welcome, including for admins.
+        # /start only lists operator commands when /welcomehelp on (default off).
+        discord_chat = bool(int(chat) & (1 << 62))
+        use_ops = (not discord_chat) and store_accounts.is_admin_chat(chat) and (
             (not for_start) or store_accounts.welcome_commands_enabled(self.data_root)
         )
         if use_ops:

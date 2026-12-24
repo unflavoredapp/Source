@@ -12,6 +12,8 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import discord_store_bot  # noqa: E402
+from delvek_boot import store_accounts  # noqa: E402
+from delvek_boot.tgstore import Incoming, SessionBook, StoreBot  # noqa: E402
 
 
 class _FakeAPI:
@@ -202,6 +204,35 @@ class DiscordStoreBotTest(unittest.TestCase):
             hosted = list(downloads.glob("*/Spotify.ipa"))
             self.assertEqual(len(hosted), 1)
             self.assertEqual(hosted[0].read_bytes(), b"spotify-ipa")
+
+    def test_discord_help_hides_operator_commands(self) -> None:
+        import tempfile
+        from unittest import mock
+
+        chat = discord_store_bot.namespaced_id(42)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out: list = []
+            bot = StoreBot(SessionBook(root / "sessions"), out.append, spawn=False, data_root=root)
+            with mock.patch.object(store_accounts, "is_admin_chat", return_value=True):
+                bot.handle(Incoming(chat, 1, "/help", user_id=chat))
+        text = "\n".join(m.text or "" for m in out)
+        self.assertIn("Compatible with USA", text)
+        for command in (
+            "/accounts",
+            "/addaccount",
+            "/removeaccount",
+            "/proxies",
+            "/setproxy",
+            "/worker",
+            "/linklore",
+            "/unlinklore",
+            "/safetylock",
+            "/cancel",
+            "/welcomehelp",
+            "/joingate",
+        ):
+            self.assertNotIn(command, text)
 
     def test_discord_ids_do_not_collide_with_telegram_ids(self) -> None:
         self.assertNotEqual(discord_store_bot.namespaced_id(8488643900), 8488643900)
