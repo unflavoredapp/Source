@@ -78,11 +78,14 @@
     return "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"12\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"17\" cy=\"6.5\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"17\" cy=\"17.5\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M8 11l7-3.5M8 13l7 3.5\"/></svg>";
   }
   function actionRow(downloadHref, decryptLabel, statusLabel) {
-    return "<div class=\"action-row" + (downloadHref ? " has-download" : "") + "\">" +
-      (downloadHref ? downloadLink(downloadHref, "Download for free") : "") +
-      (decryptLabel ? "<button class=\"action-decrypt\" id=\"versionDecrypt\" type=\"button\">" + decryptIcon() + "<span>" + esc(decryptLabel) + "</span></button>" : "") +
-      (!downloadHref && !decryptLabel && statusLabel ? "<div class=\"action-status\">" + esc(statusLabel) + "</div>" : "") +
-      "<button class=\"action-share\" id=\"versionShare\" type=\"button\" aria-label=\"Share\">" + shareIcon() + "</button>" +
+    var decrypt = decryptLabel ? "<button class=\"action-decrypt\" id=\"versionDecrypt\" type=\"button\">" + decryptIcon() + "<span>" + esc(decryptLabel) + "</span></button>" : "";
+    var status = !downloadHref && !decryptLabel && statusLabel ? "<div class=\"action-status\">" + esc(statusLabel) + "</div>" : "";
+    return "<div class=\"action-stack\">" +
+      "<div class=\"action-row\">" +
+        (downloadHref ? downloadLink(downloadHref, "Download for free") : decrypt + status) +
+        "<button class=\"action-share\" id=\"versionShare\" type=\"button\" aria-label=\"Share\">" + shareIcon() + "</button>" +
+      "</div>" +
+      (downloadHref ? decrypt : "") +
     "</div>";
   }
   function bindActionRow(row) {
