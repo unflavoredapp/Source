@@ -33,6 +33,7 @@ let items = [];
 let loadId = 0;
 let view = 'dylibs';
 let inspectId = '';
+let inspectApp = null;
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -44,7 +45,7 @@ function el(tag, text, cls) {
 function render() {
   const q = $('filter').value.toLowerCase();
   $('list').replaceChildren(...items
-    .filter(i => i.name.toLowerCase().includes(q))
+    .filter(i => `${i.name} ${i.folder || ''} ${i.bundleId || ''}`.toLowerCase().includes(q))
     .map(i => {
       const card = el('div', '', 'card');
       if (i.kind === 'app') {
@@ -53,7 +54,7 @@ function render() {
         open.addEventListener('click', () => openApp(i));
         card.append(
           el('strong', i.name),
-          el('div', `${i.version} · ${i.size >= 1024 * 1024 ? (i.size / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(i.size / 1024)) + ' KB'}`, 'meta'),
+          el('div', `${i.bundleId || 'No bundle ID'} · ${i.version} · ${i.size >= 1024 * 1024 ? (i.size / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(i.size / 1024)) + ' KB'}`, 'meta'),
           open
         );
         return card;
@@ -63,7 +64,7 @@ function render() {
       const body = el('div', '');
       body.append(
         el('strong', i.name),
-        el('div', `${i.version} · ${(i.size / 1024).toFixed(0)} KB · ${i.license}`, 'meta'),
+        el('div', `${i.folder || i.license} · ${i.version} · ${(i.size / 1024).toFixed(0)} KB`, 'meta'),
         el('div', i.digest, 'meta'),
         link
       );
@@ -122,6 +123,7 @@ function collectApps(data, src) {
     return [{
       kind: 'app',
       name: String(row.name || 'App'),
+      bundleId: String(row.bundleIdentifier || row.bundleID || row.bundleId || ''),
       version: row.version || '?',
       size: row.size || 0,
       url: url.href
@@ -143,6 +145,7 @@ async function openApp(app) {
     if (id !== loadId) return;
     view = 'dylibs';
     inspectId = payload.id || '';
+    inspectApp = app;
     items = (payload.dylibs || []).map(row => ({
       kind: 'dylib',
       pick: true,
@@ -185,6 +188,7 @@ function show(data, src, sameSiteOnly) {
       version: row.version || '?',
       size: row.size || 0,
       license: row.license || 'No license listed',
+      folder: row.folder || '',
       digest: row.sha256 || 'No checksum available',
       kind: 'dylib',
       url: url.href
@@ -271,11 +275,17 @@ $('add').addEventListener('click', async () => {
     const res = await fetch('/api/dylibs/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: inspectId, names })
+      body: JSON.stringify({
+        id: inspectId,
+        names,
+        app: inspectApp && inspectApp.name,
+        bundleId: inspectApp && inspectApp.bundleId
+      })
     });
     const payload = await res.json();
     if (!res.ok) throw new Error(payload.error || ('Server returned ' + res.status));
     inspectId = '';
+    inspectApp = null;
     $('add').hidden = true;
     $('repo').value = 'dylibs.json';
     await loadUrl();

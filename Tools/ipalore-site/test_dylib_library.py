@@ -86,14 +86,25 @@ class DylibLibraryTest(unittest.TestCase):
         (folder / "Keep.dylib").write_bytes(b"keep-me")
         (folder / "Skip.dylib").write_bytes(b"skip-me")
         app_server.DYLIB_INSPECT_DIR = Path(os.environ["IPALORE_DYLIB_INSPECT"])
-        result = app_server.add_inspected_dylibs(token, ["Keep.dylib"])
-        self.assertEqual(result["added"], ["Keep.dylib"])
+        result = app_server.add_inspected_dylibs(token, ["Keep.dylib"], "Sample App", "com.example.sample")
+        folder_name = "Sample App (com.example.sample)"
+        self.assertEqual(result["added"], [f"{folder_name}/Keep.dylib"])
+        self.assertEqual(result["folder"], folder_name)
         self.assertTrue(result["deleted"])
         library = Path(os.environ["IPALORE_DYLIB_LIBRARY"])
-        self.assertEqual((library / "Keep.dylib").read_bytes(), b"keep-me")
-        self.assertFalse((library / "Skip.dylib").exists())
+        stored = library / folder_name / "Keep.dylib"
+        self.assertEqual(stored.read_bytes(), b"keep-me")
+        self.assertFalse((library / folder_name / "Skip.dylib").exists())
         self.assertFalse(folder.exists())
-        (library / "Keep.dylib").unlink()
+        manifest = app_server.dylib_library_manifest()
+        match = next(row for row in manifest["dylibs"] if row["name"] == "Keep.dylib")
+        self.assertEqual(match["folder"], folder_name)
+        self.assertEqual(match["bundleId"], "com.example.sample")
+        self.assertEqual(match["url"], "/dylibs/Sample%20App%20%28com.example.sample%29/Keep.dylib")
+        self.assertEqual(app_server._dylib_library_file("Sample App (com.example.sample)/Keep.dylib"), stored)
+        stored.unlink()
+        (library / folder_name / "app.json").unlink()
+        (library / folder_name).rmdir()
 
 
 class DylibLibraryHTTPTest(unittest.TestCase):

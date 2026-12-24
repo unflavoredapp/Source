@@ -5457,14 +5457,28 @@ def _patch_dylib() -> Path | None:
     return path if path.is_file() else None
 
 
+def _safe_library_part(value: str, fallback: str) -> str:
+    text = re.sub(r"[^A-Za-z0-9._ -]+", "_", str(value or "").strip())
+    text = re.sub(r"\s+", " ", text).strip(" ._")
+    return text[:80] or fallback
+
+
+def _library_folder(app_name: str, bundle_id: str) -> str:
+    return f"{_safe_library_part(app_name, 'App')} ({_safe_library_part(bundle_id, 'unknown')})"
+
+
 def _dylib_library_file(name: str) -> Path | None:
-    raw = urllib.parse.unquote(str(name or "")).strip()
-    if not raw or "/" in raw or "\\" in raw or raw in (".", ".."):
+    raw = urllib.parse.unquote(str(name or "")).strip().replace("\\", "/")
+    if not raw or raw.startswith("/") or raw in (".", ".."):
         return None
-    if not raw.lower().endswith(".dylib"):
+    parts = [part for part in raw.split("/") if part]
+    if not parts or len(parts) > 2 or any(part in (".", "..") for part in parts):
         return None
-    for folder in (DYLIB_LIBRARY_DIR, PATCH_HELP_DIR):
-        path = (folder / raw).resolve()
+    if not parts[-1].lower().endswith(".dylib"):
+        return None
+    folders = (DYLIB_LIBRARY_DIR,) if len(parts) == 2 else (DYLIB_LIBRARY_DIR, PATCH_HELP_DIR)
+    for folder in folders:
+        path = folder.joinpath(*parts).resolve()
         try:
             path.relative_to(folder.resolve())
         except ValueError:
@@ -5610,7 +5624,7 @@ def discard_inspected_ipa(token: str) -> None:
         shutil.rmtree(path)
 
 
-def add_inspected_dylibs(token: str, names: list) -> dict:
+def add_inspected_dylibs(token: str, names: list, app_name: str = "", bundle_id: str = "") -> dict:
     dest_dir = _inspect_dir(token)
     if dest_dir is None:
         raise ValueError("That downloaded app is no longer available.")
@@ -5624,20 +5638,26 @@ def add_inspected_dylibs(token: str, names: list) -> dict:
             chosen.append(source)
     if not chosen:
         raise ValueError("Check at least one dylib to add.")
-    DYLIB_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    folder_name = _library_folder(app_name, bundle_id)
+    folder = DYLIB_LIBRARY_DIR / folder_name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "app.json").write_text(
+        json.dumps({"name": str(app_name or "").strip() or "App", "bundleId": str(bundle_id or "").strip()}, indent=2) + "\n",
+        encoding="utf-8",
+    )
     added = []
     for source in chosen:
         target_name = source.name
-        target = DYLIB_LIBRARY_DIR / target_name
+        target = folder / target_name
         n = 2
-        while target.exists() or (PATCH_HELP_DIR / target_name).exists():
+        while target.exists():
             target_name = f"{source.name[:-6]}-{n}.dylib"
-            target = DYLIB_LIBRARY_DIR / target_name
+            target = folder / target_name
             n += 1
         shutil.copyfile(source, target)
-        added.append(target_name)
+        added.append(f"{folder_name}/{target_name}")
     discard_inspected_ipa(token)
-    return {"added": added, "count": len(added), "deleted": True}
+    return {"added": added, "count": len(added), "deleted": True, "folder": folder_name}
 
 
 def extracted_dylib_file(token: str, name: str) -> Path | None:
@@ -5656,24 +5676,42 @@ def extracted_dylib_file(token: str, name: str) -> Path | None:
 
 def dylib_library_manifest() -> dict:
     rows = []
-    seen = set()
-    for folder in (DYLIB_LIBRARY_DIR, PATCH_HELP_DIR):
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.iterdir(), key=lambda item: item.name.lower()):
-            if not path.is_file() or not path.name.lower().endswith(".dylib"):
-                continue
-            if path.name.lower() in seen:
-                continue
-            seen.add(path.name.lower())
-            data = path.read_bytes()
-            rows.append({
-                "name": path.name,
-                "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "url": "/dylibs/" + urllib.parse.quote(path.name),
-            })
-    rows.sort(key=lambda row: row["name"].lower())
+
+    def add_row(path: Path, folder_name: str = "", app_name: str = "", bundle_id: str = "") -> None:
+        data = path.read_bytes()
+        rel = f"{folder_name}/{path.name}" if folder_name else path.name
+        rows.append({
+            "name": path.name,
+            "folder": folder_name,
+            "app": app_name,
+            "bundleId": bundle_id,
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "url": "/dylibs/" + "/".join(urllib.parse.quote(part) for part in rel.split("/")),
+        })
+
+    if DYLIB_LIBRARY_DIR.is_dir():
+        for path in sorted(DYLIB_LIBRARY_DIR.iterdir(), key=lambda item: item.name.lower()):
+            if path.is_file() and path.name.lower().endswith(".dylib"):
+                add_row(path)
+            elif path.is_dir():
+                meta = {}
+                meta_path = path / "app.json"
+                if meta_path.is_file():
+                    try:
+                        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict):
+                            meta = loaded
+                    except (OSError, json.JSONDecodeError):
+                        meta = {}
+                for child in sorted(path.iterdir(), key=lambda item: item.name.lower()):
+                    if child.is_file() and child.name.lower().endswith(".dylib"):
+                        add_row(child, path.name, str(meta.get("name") or ""), str(meta.get("bundleId") or ""))
+    if PATCH_HELP_DIR.is_dir():
+        for path in sorted(PATCH_HELP_DIR.iterdir(), key=lambda item: item.name.lower()):
+            if path.is_file() and path.name.lower().endswith(".dylib"):
+                add_row(path)
+    rows.sort(key=lambda row: (row.get("folder") or "", row["name"].lower()))
     return {"dylibs": rows}
 
 
@@ -6019,7 +6057,12 @@ class Handler(BaseHTTPRequestHandler):
             token = str(body.get("id") or "").strip()
             names = body.get("names") if isinstance(body.get("names"), list) else []
             try:
-                payload = add_inspected_dylibs(token, names)
+                payload = add_inspected_dylibs(
+                token,
+                names,
+                str(body.get("app") or ""),
+                str(body.get("bundleId") or ""),
+            )
             except ValueError as exc:
                 return self._json(400, {"error": str(exc)})
             except Exception:
