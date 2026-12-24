@@ -328,13 +328,13 @@ def set_welcome_commands_enabled(root: Path, enabled: bool) -> bool:
 
 
 _LORE_CODE_RE = re.compile(
-    r"^(?:(?:IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}|(?:AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2})$",
+    r"^(?:(?:FD|IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}|(?:AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2})$",
     re.IGNORECASE,
 )
 
 
 def normalize_lore_payload(raw: str) -> str:
-    """Turn a Telegram ``/start`` payload or pasted loreID into ``IL-XXXXXX-XX``.
+    """Turn a Telegram ``/start`` payload or pasted FairiD into ``FD-XXXXXX-XX``.
 
     Telegram start parameters cannot contain ``-``, so the app deep-links with
     underscores (``IL_AD7B1E_8A``). Dashes, spaces, and case are normalized.
@@ -350,6 +350,9 @@ def normalize_lore_payload(raw: str) -> str:
     text = text.replace("_", "-")
     text = re.sub(r"[^A-Z0-9-]", "", text)
     if _LORE_CODE_RE.match(text):
+        brand = re.fullmatch(r"(?:FD|IL|DB)-([0-9A-Z]{6})-([0-9A-Z]{2})", text)
+        if brand:
+            return f"FD-{brand.group(1)}-{brand.group(2)}"
         return text
     return ""
 

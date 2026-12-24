@@ -1763,7 +1763,7 @@ module.exports = function mountWebDecryptWorker(deps) {
     const app = phoneAppForReq(req);
     if (workerBrandForReq(req) === 'ipalore') {
       return {
-        needCode: `Provide the IL-… loreID from FairDump Settings on your phone`,
+        needCode: `Provide the Fd-… FairiD from FairDump Settings on your phone`,
         notCheckedIn: `Owner phone has not synced to fairdump.com yet — open FairDump, leave Website decrypt worker ON, and keep the app open until Settings shows Synced`,
         workerOffline: `Owner phone is offline — open FairDump with Website decrypt worker ON (Wi‑Fi)`,
         banned: `This FairDump loreID is banned`

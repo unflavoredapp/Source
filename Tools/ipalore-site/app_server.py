@@ -1029,13 +1029,13 @@ def request_status(user: dict) -> dict:
 
 
 def _owner_worker_code() -> str:
-    direct = str(os.environ.get("UNL_OWNER_WORKER_CODE") or "").strip().upper()
+    direct = canonical_license_code(os.environ.get("UNL_OWNER_WORKER_CODE") or "")
     if direct:
         return direct
     try:
         for line in LICENSE_ENV.read_text().splitlines():
             if line.startswith("UNL_OWNER_WORKER_CODE="):
-                return line.split("=", 1)[1].strip().strip('"').upper()
+                return canonical_license_code(line.split("=", 1)[1].strip().strip('"'))
     except OSError:
         return ""
     return ""
@@ -3772,9 +3772,17 @@ def _num_or_none(value):
 OPEN_JOB_STATUSES = {"pending", "claimed", "running"}
 PHONE_ACTION_TYPES = {"ping", "wake", "cancel_job"}
 LICENSE_CODE_RE = re.compile(
-    r"^(?:(?:IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}|(?:AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2})$",
+    r"^(?:(?:FD|IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}|(?:AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2})$",
     re.I,
 )
+
+
+def canonical_license_code(code: str) -> str:
+    key = str(code or "").strip().upper()
+    match = re.fullmatch(r"(?:FD|IL|DB)-([0-9A-Z]{6})-([0-9A-Z]{2})", key)
+    if match:
+        return f"FD-{match.group(1)}-{match.group(2)}"
+    return key
 
 
 def is_license_code(code: str) -> bool:
@@ -3822,8 +3830,8 @@ def public_open_job(job: dict, now: float) -> dict:
     created_ts = _parse_iso_ts(created) if created else None
     return {
         "id": str(job.get("id") or ""),
-        "code": str(job.get("code") or "").strip().upper(),
-        "claimedBy": str(job.get("claimedBy") or "").strip().upper() or None,
+        "code": canonical_license_code(job.get("code") or ""),
+        "claimedBy": canonical_license_code(job.get("claimedBy") or "") or None,
         "status": str(job.get("status") or ""),
         "phase": str(job.get("phase") or ""),
         "title": str(meta.get("trackName") or job.get("title") or ""),
@@ -4524,7 +4532,7 @@ def load_license_workers(now: float | None = None) -> tuple[dict[str, dict], str
     for key, install in installs.items():
         if not isinstance(install, dict):
             continue
-        code = str(install.get("code") or key or "").strip().upper()
+        code = canonical_license_code(install.get("code") or key or "")
         if not code:
             continue
         view = public_worker_view(code, install.get("worker"), stamp, install)
@@ -4588,7 +4596,7 @@ def _license_action_error(raw: str, reason: str) -> dict:
 
 
 def queue_phone_action(code: str, action_type: str) -> tuple[int, dict]:
-    key = str(code or "").strip().upper()
+    key = canonical_license_code(code)
     kind = str(action_type or "").strip().lower()
     if not is_license_code(key):
         return 400, {"error": "invalid_code"}
@@ -4633,7 +4641,7 @@ def lore_codes_by_chat(events: list) -> dict[str, list[str]]:
     for event in events:
         if not isinstance(event, dict):
             continue
-        code = str(event.get("loreCode") or "").strip().upper()
+        code = canonical_license_code(event.get("loreCode") or "")
         chat_id = str(event.get("chatId") or "").strip()
         if not code or not chat_id:
             continue
@@ -4658,7 +4666,7 @@ def attach_event_workers(events: list, by_code: dict[str, dict]) -> list:
         if not isinstance(event, dict):
             continue
         row = dict(event)
-        code = str(row.get("loreCode") or "").strip().upper()
+        code = canonical_license_code(row.get("loreCode") or "")
         if code:
             row["loreCode"] = code
             row["worker"] = by_code.get(code) or public_worker_view(code, None, time.time())
@@ -4695,7 +4703,7 @@ def build_user_detail(raw: dict, chat_id: str) -> dict | None:
     ]
     mine_sorted = list(reversed(mine[-200:]))
     lore_codes = sorted({
-        str(e.get("loreCode") or "").strip().upper()
+        canonical_license_code(e.get("loreCode") or "")
         for e in mine
         if isinstance(e, dict) and e.get("loreCode")
     })

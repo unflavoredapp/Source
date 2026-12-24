@@ -372,7 +372,7 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(payload["workersError"], "")
         self.assertEqual(payload["totals"]["phoneWorkersOnline"], 1)
         self.assertEqual(payload["totals"]["phoneWorkersArmed"], 1)
-        live = next(row for row in payload["workers"] if row["code"] == "IL-ABC123-XY")
+        live = next(row for row in payload["workers"] if row["code"] == "FD-ABC123-XY")
         self.assertTrue(live["online"])
         self.assertTrue(live["armed"])
         self.assertTrue(live["busy"])
@@ -386,24 +386,24 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual([job["id"] for job in live["jobs"]], ["job_wait", "job_live"])
         self.assertEqual(live["jobs"][0]["title"], "Maps")
         self.assertGreaterEqual(live["jobs"][0]["waitS"], 60)
-        stale = next(row for row in payload["workers"] if row["code"] == "IL-OLD000-ZZ")
+        stale = next(row for row in payload["workers"] if row["code"] == "FD-OLD000-ZZ")
         self.assertFalse(stale["online"])
         self.assertFalse(stale["armed"])
         self.assertFalse(stale["busy"])
         self.assertEqual(stale["deviceModel"], "iPhone14,5")
         self.assertGreater(stale["beatAgeS"], 45)
         chat = payload["chats"][0]
-        self.assertEqual(chat["loreCodes"], ["IL-ABC123-XY"])
+        self.assertEqual(chat["loreCodes"], ["FD-ABC123-XY"])
         self.assertEqual(chat["workers"][0]["battery"], 64)
         event = payload["events"][0]
-        self.assertEqual(event["loreCode"], "IL-ABC123-XY")
+        self.assertEqual(event["loreCode"], "FD-ABC123-XY")
         self.assertEqual(event["worker"]["jobId"], "job_live")
         self.assertEqual(event["worker"]["link"], "sse")
 
     def test_profile_shows_associated_phone(self):
         detail = app_server.build_user_detail(json.loads(STATS.read_text()), "42")
         self.assertIsNotNone(detail)
-        self.assertEqual(detail["loreCodes"], ["IL-ABC123-XY"])
+        self.assertEqual(detail["loreCodes"], ["FD-ABC123-XY"])
         worker = detail["workers"][0]
         self.assertTrue(worker["online"])
         self.assertEqual(worker["appState"], "background")
@@ -464,7 +464,7 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(payload["action"]["id"], "act_1")
         self.assertEqual(seen["path"], "/admin/actions")
         self.assertEqual(seen["auth"], "Bearer license-admin-token")
-        self.assertEqual(seen["body"]["code"], "IL-ABC123-XY")
+        self.assertEqual(seen["body"]["code"], "FD-ABC123-XY")
         self.assertEqual(seen["body"]["type"], "ping")
 
     def test_phone_action_rejects_unknown_type(self):

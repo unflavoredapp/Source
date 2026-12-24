@@ -69,7 +69,7 @@ struct InstallFingerprintLog: Codable, Equatable {
         ]
     }
 
-    /// Collapse any longer minted form down to `IL-XXXXXX-XX` (or legacy `DB-…` / `AS-…` / `UnL-…`).
+    /// Collapse any longer minted form down to `Fd-XXXXXX-XX` (or legacy `IL-…` / `DB-…` / `AS-…` / `UnL-…`).
     func normalized() -> InstallFingerprintLog {
         let short = Self.shortCode(from: code) ?? code
         guard short != code || short != core else { return self }
@@ -124,19 +124,18 @@ struct InstallFingerprintLog: Codable, Equatable {
     }
 
     static func shortCode(from value: String) -> String? {
-        // IL-XXXXXX-XX (current) · DB-XXXXXX-XX · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX
+        // Fd-XXXXXX-XX (current) · IL-XXXXXX-XX · DB-XXXXXX-XX · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX
         let parts = value.split(separator: "-").map(String.init)
         guard parts.count >= 2 else { return nil }
         let rawPrefix = parts[0].uppercased()
 
-        if rawPrefix == "IL" || rawPrefix == "DB" {
-            // IL-EGXLBK-00 / DB-EGXLBK-00 — normalize brand mint to IL-
+        if rawPrefix == "FD" || rawPrefix == "IL" || rawPrefix == "DB" {
+            // Fd-EGXLBK-00 / IL-EGXLBK-00 / DB-EGXLBK-00 — normalize brand mint to Fd-
             guard parts.count >= 3 else { return nil }
             let a = String(parts[1].prefix(6)).uppercased()
             let b = String(parts[2].prefix(2)).uppercased()
             guard a.count == 6, b.count == 2 else { return nil }
-            let prefix = AirShareBrand.licenseCodePrefix.uppercased()
-            return "\(prefix)-\(a)-\(b)"
+            return "\(AirShareBrand.licenseCodePrefix)-\(a)-\(b)"
         }
 
         guard parts.count >= 4 else { return nil }
@@ -694,7 +693,7 @@ final class InstallFingerprintStore: ObservableObject {
     // MARK: - Mint
 
     private static func mint() -> InstallFingerprintLog {
-        // Two random seeds → sealed into IL-XXXXXX-XX (e.g. IL-EGXLBK-00).
+        // Two random seeds → sealed into Fd-XXXXXX-XX (e.g. Fd-EGXLBK-00).
         let seedA = randomHex(bytes: 4)
         let seedB = randomHex(bytes: 4)
         let head = String(randomHex(bytes: 3).prefix(6)) // XXXXXX

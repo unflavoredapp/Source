@@ -223,7 +223,7 @@ function loadDb() {
               : {}
           }
         : { messages: [], receipts: {} };
-      return {
+      const db = migrateBrandCodes({
         ...emptyDb(),
         ...parsed,
         licenses: parsed.licenses || {},
@@ -251,7 +251,8 @@ function loadDb() {
             }
           : emptyDb().platform,
         mail
-      };
+      });
+      return db;
     }
   } catch (_) {}
   return emptyDb();
@@ -264,15 +265,57 @@ function saveDb(db) {
   fs.renameSync(tmp, DB_PATH);
 }
 
+function canonicalBrandCode(code) {
+  const c = String(code || '').trim().toUpperCase();
+  const match = /^(?:FD|IL|DB)-([0-9A-Z]{6})-([0-9A-Z]{2})$/.exec(c);
+  if (match) return `FD-${match[1]}-${match[2]}`;
+  return c;
+}
+
 function normalizeCode(code) {
-  return String(code || '').trim().toUpperCase();
+  return canonicalBrandCode(code);
 }
 
 function isLicenseCode(code) {
-  // IL-XXXXXX-XX (FairDump) · DB-XXXXXX-XX · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX (legacy)
+  // Fd-XXXXXX-XX (FairDump) · IL-/DB-XXXXXX-XX · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX (legacy)
   const c = String(code || '');
-  if (/^(IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(c)) return true;
+  if (/^(FD|IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(c)) return true;
   return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(c);
+}
+
+function migrateBrandKeys(map) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return map || {};
+  for (const key of Object.keys(map)) {
+    const next = canonicalBrandCode(key);
+    if (next === key) continue;
+    if (map[next] === undefined) map[next] = map[key];
+    delete map[key];
+  }
+  return map;
+}
+
+function migrateBrandCodes(value) {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) value[i] = migrateBrandCodes(value[i]);
+    return value;
+  }
+  if (!value || typeof value !== 'object') {
+    if (typeof value === 'string' && /^(?:FD|IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(value.trim())) {
+      return canonicalBrandCode(value);
+    }
+    return value;
+  }
+  for (const key of Object.keys(value)) {
+    const nextKey = /^(?:FD|IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(key) ? canonicalBrandCode(key) : key;
+    const migrated = migrateBrandCodes(value[key]);
+    if (nextKey !== key) {
+      delete value[key];
+      if (value[nextKey] === undefined) value[nextKey] = migrated;
+    } else {
+      value[key] = migrated;
+    }
+  }
+  return value;
 }
 /** @deprecated use isLicenseCode — kept for call sites / older scripts */
 const isUnL = isLicenseCode;
@@ -283,6 +326,8 @@ function licenseCodeFrom(req, body = {}) {
       body.db ||
       body.il ||
       body.identity ||
+      req.get('x-fd-code') ||
+      req.get('x-fairid') ||
       req.get('x-il-code') ||
       req.get('x-lore-code') ||
       req.get('x-loreid') ||
@@ -2594,7 +2639,7 @@ app.get('/:code', (req, res, next) => {
 function sendLicenseLookup(res, rawCode) {
   const code = normalizeCode(rawCode);
   if (!isLicenseCode(code)) {
-    return res.status(400).json({ error: 'invalid_code', message: 'Expected IL-XXXXXX-XX (e.g. IL-AD7B1E-8A); DB-/AS-/UnL- still accepted' });
+    return res.status(400).json({ error: 'invalid_code', message: 'Expected Fd-XXXXXX-XX (e.g. Fd-AD7B1E-8A); IL-/DB-/AS-/UnL- still accepted' });
   }
   const db = loadDb();
   const row = db.licenses[code];

@@ -871,7 +871,7 @@ def fetch_device_decrypt_log(job_id: str) -> str:
 
 
 _LOG_JOB = re.compile(r"job_[A-Za-z0-9]+")
-_LOG_DEVICE = re.compile(r"\b(?:IL|DB|AS|UNL)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b", re.I)
+_LOG_DEVICE = re.compile(r"\b(?:FD|IL|DB|AS|UNL)-[A-Z0-9]+(?:-[A-Z0-9]+)+\b", re.I)
 _LOG_CONTAINER = re.compile(r"(?:/private)?/var/mobile/Containers/\S+|/var/containers/Bundle/Application/\S+", re.I)
 _LOG_DIAG = re.compile(r"^(?:📈|🐢|📄|🧬|🧾|📱)\s")
 _LOG_SYMBOLS = re.compile(r"[\U0001F300-\U0001FAFF\u2300-\u23FF\u2600-\u27BF\uFE0F▸]+")
@@ -1880,7 +1880,7 @@ class StoreBot:
             + "/proxies — proxy pool status (sticky egress per Apple ID)\n"
             + "/setproxy <email> socks5://…|clear — bind egress IP\n"
             + "/worker — phone Website Decrypt Worker online/armed/busy\n"
-            + "/linklore IL-XXXXXX-XX — bind this chat to a phone loreID\n"
+            + "/linklore Fd-XXXXXX-XX — bind this chat to a phone FairiD\n"
             + "/unlinklore — clear this chat’s loreID link\n"
             + "/safetylock — Apple ID login rate limits (anti-lock)\n"
             + "/cancel — abort add-account\n"
@@ -2233,14 +2233,14 @@ class StoreBot:
                     self.emit(Outgoing(
                         chat,
                         f"Linked loreID: <code>{linked}</code>\n"
-                        "Usage: /linklore IL-XXXXXX-XX — or open the deep link from FairDump Settings.",
+                        "Usage: /linklore Fd-XXXXXX-XX — or open the deep link from FairDump Settings.",
                         parse_mode="HTML",
                     ))
                 else:
                     self.emit(Outgoing(
                         chat,
                         "No loreID linked yet.\n"
-                        "Usage: /linklore IL-XXXXXX-XX — or tap Open bot in FairDump › Website decrypt.",
+                        "Usage: /linklore Fd-XXXXXX-XX — or tap Open bot in FairDump › Website decrypt.",
                     ))
                 return
             self._link_lore_from_payload(chat, payload)
@@ -3098,7 +3098,7 @@ class StoreBot:
         except ValueError:
             self.emit(Outgoing(
                 chat,
-                "Could not parse loreID. Use IL-XXXXXX-XX "
+                "Could not parse FairiD. Use Fd-XXXXXX-XX "
                 "(or the deep link from FairDump › Website decrypt).",
             ))
             return

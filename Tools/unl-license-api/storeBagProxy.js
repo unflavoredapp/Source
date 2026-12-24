@@ -511,7 +511,7 @@ function mountRoutes(app, deps) {
       code = licenseCodeFrom(req, body);
       if (!isLicenseCode(code)) {
         metrics.rejected += 1;
-        return res.status(400).json({ error: 'invalid_code', message: 'X-IL-Code required', requestId });
+        return res.status(400).json({ error: 'invalid_code', message: 'X-Fd-Code required', requestId });
       }
 
       const db = loadDb();
