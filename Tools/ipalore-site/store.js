@@ -71,6 +71,39 @@
   function downloadLink(href, label) {
     return "<a class=\"download\" href=\"" + esc(href) + "\">" + uiIcon("download") + "<span>" + esc(label) + "</span></a>";
   }
+  function decryptIcon() {
+    return "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" d=\"M12 4l8 4-8 4-8-4 8-4zm-8 8l8 4 8-4M4 16l8 4 8-4\"/></svg>";
+  }
+  function shareIcon() {
+    return "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"12\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"17\" cy=\"6.5\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"17\" cy=\"17.5\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M8 11l7-3.5M8 13l7 3.5\"/></svg>";
+  }
+  function actionRow(downloadHref, decryptLabel) {
+    return "<div class=\"action-row\">" +
+      (downloadHref ? downloadLink(downloadHref, "Download for free") : "") +
+      (decryptLabel ? "<button class=\"action-decrypt\" id=\"versionDecrypt\" type=\"button\">" + decryptIcon() + "<span>" + esc(decryptLabel) + "</span></button>" : "") +
+      "<button class=\"action-share\" id=\"versionShare\" type=\"button\" aria-label=\"Share\">" + shareIcon() + "</button>" +
+    "</div>";
+  }
+  function bindActionRow(row) {
+    var decrypt = $("versionDecrypt");
+    if (decrypt && row) decrypt.addEventListener("click", function () { startAppVersion(row); });
+    var share = $("versionShare");
+    if (share) share.addEventListener("click", shareApp);
+  }
+  function shareApp() {
+    var app = appVersionState.app || {};
+    var payload = { title: app.title || "FairDump", url: location.href };
+    if (navigator.share) {
+      navigator.share(payload).catch(function () {});
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(payload.url).then(function () {
+        var button = $("versionShare");
+        if (button) button.setAttribute("aria-label", "Link copied");
+      }).catch(function () {});
+    }
+  }
   function storeIconOf(app) {
     var icon = String((app && app.icon) || "");
     if (icon.indexOf("https://") === 0 || icon.indexOf("/api/app/version-icon?") === 0) return icon;
@@ -640,42 +673,37 @@
       return String(item.versionId || "") === String(row.versionId || "")
         && downloadPlatform(item.platform) === downloadPlatform(appVersionState.platform);
     })[0];
-    if (mine && mine.ready && safeFile(mine.file)) {
-      box.innerHTML = downloadLink(safeFile(mine.file), "Download for free");
-      return;
-    }
-    if (safeFile(row.file)) {
-      box.innerHTML = downloadLink(safeFile(row.file), "Download for free");
-      return;
-    }
-    if (!row.versionId && safeFile(app.file) && String(row.versionString || "") === String(app.version || "")) {
-      box.innerHTML = downloadLink(safeFile(app.file), "Download for free");
+    var file = "";
+    if (mine && mine.ready && safeFile(mine.file)) file = safeFile(mine.file);
+    else if (safeFile(row.file)) file = safeFile(row.file);
+    else if (!row.versionId && safeFile(app.file) && String(row.versionString || "") === String(app.version || "")) file = safeFile(app.file);
+    if (file) {
+      box.innerHTML = actionRow(file, "Decrypt IPA");
+      bindActionRow(row);
       return;
     }
     if (mine && mine.status === "waiting") {
-      box.innerHTML = "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
+      box.innerHTML = actionRow("", "") + "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
+      bindActionRow(row);
       return;
     }
     if (mine && mine.jobId && mine.status !== "denied" && mine.status !== "failed") {
-      box.innerHTML = "<p class=\"decrypt-ready\">Decrypting " + esc(row.versionString) + "…</p>";
+      box.innerHTML = actionRow("", "") + "<p class=\"decrypt-ready\">Decrypting " + esc(row.versionString) + "…</p>";
+      bindActionRow(row);
       watchAppVersionJob(mine.jobId);
       return;
     }
+    var decryptLabel = "Decrypt IPA";
+    var note = "";
     if (!quota.signedIn) {
-      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + uiIcon("bell") + "<span>Request</span></button><p class=\"hint left\">This version is not decrypted yet. Staff will approve the request.</p>";
-      var guestButton = $("versionDecrypt");
-      if (guestButton) guestButton.addEventListener("click", function () { startAppVersion(row); });
-      return;
-    }
-    if (quota.unlimited || (Number(quota.freeDecryptsLeft || 0) > 0 && Number(quota.freeBytesLeft || 1) > 0)) {
-      var left = quota.staff || quota.unlimited ? "Push this version to the phone worker" : quotaHint(quota);
-      var label = quota.staff || quota.unlimited ? "Push to phone" : "Decrypt";
-      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + uiIcon(quota.staff || quota.unlimited ? "transfer" : "sparkle") + "<span>" + label + "</span></button><p class=\"hint left\">" + esc(left) + "</p>";
+      note = "This version is not decrypted yet. Staff will approve the request.";
+    } else if (quota.unlimited || (Number(quota.freeDecryptsLeft || 0) > 0 && Number(quota.freeBytesLeft || 1) > 0)) {
+      note = quota.staff || quota.unlimited ? "Push this version to the phone worker" : quotaHint(quota);
     } else {
-      box.innerHTML = "<button class=\"download\" id=\"versionDecrypt\" type=\"button\">" + uiIcon("bell") + "<span>Request</span></button><p class=\"hint left\">" + esc(quotaHint(quota) || "No decrypts left.") + " Staff will approve this request.</p>";
+      note = (quotaHint(quota) || "No decrypts left.") + " Staff will approve this request.";
     }
-    var button = $("versionDecrypt");
-    if (button) button.addEventListener("click", function () { startAppVersion(row); });
+    box.innerHTML = actionRow("", decryptLabel) + "<p class=\"hint left\">" + esc(note) + "</p>";
+    bindActionRow(row);
   }
 
   function renderAppVersionPage() {
@@ -777,12 +805,14 @@
         }
         return;
       }
-      if (result.body && result.body.status === "download" && safeFile(result.body.file) && $("versionAction")) {
-        $("versionAction").innerHTML = downloadLink(safeFile(result.body.file), "Download for free");
+      if (result.body && result.body.status === "download" && safeFile(result.body.file)) {
+        row.file = safeFile(result.body.file);
+        paintVersionAction();
         return;
       }
       if (!signedIn && result.body && result.body.status === "waiting" && $("versionAction")) {
-        $("versionAction").innerHTML = "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
+        $("versionAction").innerHTML = actionRow("", "") + "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
+        bindActionRow(row);
         return;
       }
       loadAppVersions(app);
