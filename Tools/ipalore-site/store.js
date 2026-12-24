@@ -224,6 +224,7 @@
         "<div><h4>CONNECT</h4><ul>" +
           "<li><a href=\"/request\">Request decrypt</a></li>" +
           "<li><a href=\"/contents\">App files</a></li>" +
+          "<li><a href=\"/dylibs\">Dylib library</a></li>" +
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul>" +
@@ -2025,6 +2026,26 @@
     return (size / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
   }
 
+  function renderDylibs() {
+    var list = $("dylibList");
+    var empty = $("dylibEmpty");
+    fetch("/api/dylibs").then(function (res) { return res.json(); }).then(function (data) {
+      var rows = Array.isArray(data.dylibs) ? data.dylibs : [];
+      if (list) {
+        list.innerHTML = rows.map(function (row) {
+          var note = fileSizeLabel(row.size) + (row.current ? " · Current patch" : "");
+          return "<div class=\"dylib-item\"><span><strong>" + esc(row.name || "Dylib") + "</strong><small>" + esc(note) + "</small></span><a href=\"" + esc(row.file || "#") + "\">Download</a></div>";
+        }).join("");
+      }
+      if (empty) empty.hidden = rows.length > 0;
+    }).catch(function () {
+      if (empty) {
+        empty.hidden = false;
+        empty.textContent = "Could not load the dylib library.";
+      }
+    });
+  }
+
   function renderContents() {
     var appsBox = $("contentsApps");
     var list = $("contentsList");
@@ -2038,7 +2059,11 @@
         return !q || String(row.path || "").toLowerCase().indexOf(q) >= 0;
       });
       list.innerHTML = rows.map(function (row) {
-        return "<li><span>" + esc(row.path || "") + "</span><small>" + esc(fileSizeLabel(row.size)) + "</small></li>";
+        var path = String(row.path || "");
+        var label = path.split("/").pop() === "FairDumpPatch.dylib"
+          ? "<a href=\"/dylibs\">" + esc(path) + "</a>"
+          : esc(path);
+        return "<li><span>" + label + "</span><small>" + esc(fileSizeLabel(row.size)) + "</small></li>";
       }).join("");
       if (empty) {
         empty.hidden = rows.length > 0;
@@ -2046,7 +2071,10 @@
       }
     }
     function showApp(app) {
-      if ($("contentsTitle")) $("contentsTitle").textContent = (app.title || "App") + (app.version ? " " + app.version : "");
+      var title = app.title || "App";
+      var version = String(app.version || "");
+      if (version && title.indexOf(version) < 0) title += " " + version;
+      if ($("contentsTitle")) $("contentsTitle").textContent = title;
       if ($("contentsCount")) $("contentsCount").textContent = "Loading files…";
       files = [];
       paintFiles();
@@ -2179,6 +2207,7 @@
     if (page === "request") renderRequest();
     if (page === "diagnostics") renderDiagnostics();
     if (page === "contents") renderContents();
+    if (page === "dylibs") renderDylibs();
     if (page === "library") renderLibrary();
     if (page === "requests") renderRequests();
     if (page === "settings" || page === "password") requireAccount(renderSettings);
@@ -2189,7 +2218,7 @@
       if (page === "home") renderHome();
       else if (page === "apps") renderApps();
       else if (page === "app") renderApp();
-      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg" || page === "contents") paintFooter(apps);
+      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg" || page === "contents" || page === "dylibs") paintFooter(apps);
     }).catch(function () {
       var empty = $("empty") || $("recent");
       if (empty) empty.textContent = "Library unavailable.";

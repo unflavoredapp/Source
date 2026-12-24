@@ -4414,7 +4414,7 @@ HUMAN_VISITOR_FILE = Path(os.environ.get("IPALORE_HUMAN_VISITORS") or (DATA / "h
 _PAGE_PATHS = {
     "/", "/app", "/apps", "/login", "/request", "/library", "/requests",
     "/settings", "/password", "/upgrade", "/redeem", "/decrypted", "/admin",
-    "/diagnostics", "/imsg", "/contents",
+    "/diagnostics", "/imsg", "/contents", "/dylibs",
 }
 _BOT_UA = re.compile(
     r"bot|crawl|spider|slurp|curl|wget|python|go-http|scrapy|facebookexternalhit|preview|monitor|httpclient|java/",
@@ -5438,6 +5438,30 @@ PATCH_LOCK = threading.Lock()
 PATCH_FIXED = "iCloud, app groups, Siri, and VPN"
 
 
+def _dylib_library_file(name: str) -> Path | None:
+    raw = str(name or "").strip()
+    if not raw or "/" in raw or raw in (".", "..") or not raw.lower().endswith(".dylib"):
+        return None
+    path = PATCH_HELP_DIR / raw
+    return path if path.is_file() else None
+
+
+def dylib_library() -> list[dict]:
+    """Dylibs FairDump stores for its own patch library."""
+    rows = []
+    if not PATCH_HELP_DIR.is_dir():
+        return rows
+    current = _patch_dylib()
+    for path in sorted(PATCH_HELP_DIR.glob("*.dylib"), key=lambda item: item.name.lower()):
+        rows.append({
+            "name": path.name,
+            "size": path.stat().st_size,
+            "current": bool(current and path.resolve() == current.resolve()),
+            "file": "/api/dylibs/download?name=" + urllib.parse.quote(path.name),
+        })
+    return rows
+
+
 def _patch_dylib() -> Path | None:
     meta_path = PATCH_HELP_DIR / "current.json"
     try:
@@ -5637,6 +5661,24 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             status, payload = app_contents(qs.get("id", [""])[0])
             return self._json(status, payload)
+        if path in ("/api/dylibs",):
+            rows = dylib_library()
+            return self._json(200, {"dylibs": rows, "count": len(rows)})
+        if path in ("/api/dylibs/download",):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            dylib = _dylib_library_file(qs.get("name", [""])[0])
+            if dylib is None:
+                return self._json(404, {"error": "That dylib is not in the library."})
+            data = dylib.read_bytes()
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", 'attachment; filename="' + dylib.name.replace('"', "") + '"')
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path in ("/api/app/version-icon",):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             png = version_icon_png(qs.get("job", [""])[0])

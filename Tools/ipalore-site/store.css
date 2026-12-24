@@ -947,6 +947,20 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
 }
 .contents-list span { overflow-wrap: anywhere; }
 .contents-list small { color: var(--muted); white-space: nowrap; }
+.contents-list a { color: var(--blue); text-decoration: none; }
+.dylib-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.dylib-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  border-radius: 14px;
+  background: #1c1c1e;
+}
+.dylib-item strong, .dylib-item small { display: block; }
+.dylib-item small { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.dylib-item a { color: var(--blue); text-decoration: none; white-space: nowrap; }
 @media (max-width: 720px) {
   .contents-layout { grid-template-columns: 1fr; }
   .contents-apps { max-height: 240px; }
