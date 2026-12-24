@@ -554,6 +554,9 @@
         : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
         : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
     );
+    if (app && app.testflight && devices.indexOf("TestFlight") < 0) {
+      devices = ["TestFlight"].concat(devices);
+    }
     var deviceHtml = deviceIcons(devices);
     if ($("deviceLine") && $("deviceLine").getAttribute("data-painted") !== deviceHtml) {
       $("deviceLine").innerHTML = deviceHtml;
