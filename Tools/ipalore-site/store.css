@@ -135,6 +135,13 @@ button, input { font: inherit; }
   object-fit: cover;
   background: #1c1c1e;
 }
+.hero .mark {
+  width: auto;
+  height: 176px;
+  border-radius: 0;
+  object-fit: contain;
+  background: transparent;
+}
 .hero-search {
   width: min(420px, 100%);
   margin-top: 28px;
@@ -1250,6 +1257,7 @@ body.diag-lock { overflow: hidden; }
   .shots img { height: 340px; }
   .shots-skel { min-height: 362px; }
   .home .hero { padding-top: 48px; }
+  .hero .mark { height: 208px; }
 }
 @media (max-width: 420px) {
   .foot { grid-template-columns: 1fr 1fr; }
