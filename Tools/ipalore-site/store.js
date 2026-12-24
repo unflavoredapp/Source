@@ -719,7 +719,7 @@
       "<p>Version " + esc(versionText) + "</p>" +
       (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
       "<p>Fixed: iCloud, app groups, Siri, and VPN</p>" +
-      "<p>Thanks mrzefv</p>" +
+      "<p class=\"patch-thanks\">Thanks <img class=\"mrzefv-mark\" src=\"/icons/mrzefv.png?v=1\" alt=\"\"> mrzefv</p>" +
       "<a class=\"patch-download\" href=\"#\" id=\"patchDownload\">Download patched IPA</a>" +
       "</div>";
     var download = $("patchDownload");

@@ -663,6 +663,18 @@ button, input { font: inherit; }
   object-fit: contain;
   background: transparent;
 }
+.patch-card p.patch-thanks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.patch-card img.mrzefv-mark {
+  width: auto;
+  height: 22px;
+  border-radius: 0;
+  object-fit: contain;
+  background: transparent;
+}
 .patch-card strong { display: block; font-size: 16px; }
 .patch-card p { margin: 4px 0 0; color: #d1d1d6; font-size: 13px; }
 .patch-download { display: inline-block; margin-top: 8px; color: var(--blue); font-size: 14px; text-decoration: none; }
