@@ -677,6 +677,18 @@
     var row = selectedVersion();
     if (!card) return;
     card.hidden = false;
+    if (!row && !appVersionState.versions.length) {
+      card.innerHTML = "<p>Loading versions.</p>";
+      var tries = 0;
+      var wait = setInterval(function () {
+        tries += 1;
+        if (selectedVersion() || tries > 20) {
+          clearInterval(wait);
+          requestPatch(app);
+        }
+      }, 250);
+      return;
+    }
     if (!row) {
       card.innerHTML = "<p>Pick a version first.</p>";
       return;
