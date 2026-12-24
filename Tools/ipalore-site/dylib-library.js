@@ -43,6 +43,9 @@ let view = 'dylibs';
 let inspectId = '';
 let inspectApp = null;
 let openGroup = '';
+let openSet = '';
+let inspectRepo = '';
+let inspectRepoName = '';
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -71,16 +74,44 @@ function letterFor(name) {
   return /[A-Z]/.test(ch) ? ch : '#';
 }
 
+function appGroupKey(item) {
+  const bundle = String(item.bundleId || '').trim().toLowerCase();
+  if (bundle) return 'bundle:' + bundle;
+  const name = groupName(item).trim().toLowerCase();
+  if (item.app || item.folder) return 'name:' + name;
+  return groupKey(item);
+}
+
+function repoSetKey(item) {
+  return String(item.set || item.repo || 'saved');
+}
+
+function repoSetName(item) {
+  return String(item.repoName || item.repo || 'Saved library');
+}
+
 function groups() {
   const q = $('filter').value.toLowerCase();
   const map = new Map();
   items.forEach(item => {
     if (item.kind === 'app' || item.pick) return;
-    const key = groupKey(item);
+    const key = appGroupKey(item);
     const name = groupName(item);
-    const hay = `${name} ${item.folder || ''} ${item.bundleId || ''} ${item.name}`.toLowerCase();
+    const hay = `${name} ${item.folder || ''} ${item.bundleId || ''} ${item.repoName || ''} ${item.repo || ''} ${item.name}`.toLowerCase();
     if (q && !hay.includes(q)) return;
     if (!map.has(key)) map.set(key, { key, name, folder: item.folder || '', bundleId: item.bundleId || '', rows: [] });
+    const group = map.get(key);
+    if (!group.bundleId && item.bundleId) group.bundleId = item.bundleId;
+    group.rows.push(item);
+  });
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
+
+function repoSets(group) {
+  const map = new Map();
+  (group.rows || []).forEach(item => {
+    const key = repoSetKey(item);
+    if (!map.has(key)) map.set(key, { key, name: repoSetName(item), repo: item.repo || '', rows: [] });
     map.get(key).rows.push(item);
   });
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
@@ -121,10 +152,11 @@ function renderGroups() {
     button.dataset.letter = letterFor(group.name);
     button.append(
       el('strong', group.name),
-      el('div', `${group.rows.length} ${group.rows.length === 1 ? 'dylib' : 'dylibs'}${group.bundleId ? ' · ' + group.bundleId : ''}`, 'meta')
+      el('div', `${group.rows.length} ${group.rows.length === 1 ? 'dylib' : 'dylibs'}${repoSets(group).length > 1 ? ' · ' + repoSets(group).length + ' repos' : ''}${group.bundleId ? ' · ' + group.bundleId : ''}`, 'meta')
     );
     button.addEventListener('click', () => {
       openGroup = group.key;
+      openSet = '';
       $('filter').value = '';
       render();
     });
@@ -135,12 +167,35 @@ function renderGroups() {
 
 function renderGroupFiles() {
   const group = groups().find(row => row.key === openGroup) || { name: 'App', rows: [] };
+  const sets = repoSets(group);
   const q = $('filter').value.toLowerCase();
   $('back').hidden = false;
-  $('filter').placeholder = 'Filter files...';
-  $('status').textContent = group.name;
   renderRail([]);
-  const rows = group.rows.filter(i => `${i.name} ${i.folder || ''}`.toLowerCase().includes(q));
+  if (sets.length > 1 && !openSet) {
+    $('filter').placeholder = 'Filter repos...';
+    $('status').textContent = `${group.name} · choose a repo`;
+    $('list').replaceChildren(...sets
+      .filter(set => `${set.name} ${set.repo}`.toLowerCase().includes(q))
+      .map(set => {
+        const button = el('button', '', 'app');
+        button.type = 'button';
+        button.append(
+          el('strong', set.name),
+          el('div', `${set.rows.length} ${set.rows.length === 1 ? 'dylib' : 'dylibs'}${set.repo ? ' · ' + set.repo : ''}`, 'meta')
+        );
+        button.addEventListener('click', () => {
+          openSet = set.key;
+          $('filter').value = '';
+          render();
+        });
+        return button;
+      }));
+    return;
+  }
+  const chosen = sets.find(set => set.key === openSet) || sets[0] || { name: group.name, rows: group.rows };
+  $('filter').placeholder = 'Filter files...';
+  $('status').textContent = sets.length > 1 ? `${group.name} · ${chosen.name}` : group.name;
+  const rows = chosen.rows.filter(i => `${i.name} ${i.folder || ''}`.toLowerCase().includes(q));
   $('list').replaceChildren(...rows.map(dylibCard));
 }
 
@@ -327,6 +382,9 @@ function show(data, src, sameSiteOnly) {
       folder: row.folder || '',
       app: row.app || '',
       bundleId: row.bundleId || '',
+      repo: row.repo || '',
+      repoName: row.repoName || '',
+      set: row.set || '',
       digest: row.sha256 || 'No checksum available',
       kind: 'dylib',
       url: url.href
@@ -334,6 +392,7 @@ function show(data, src, sameSiteOnly) {
   });
   inspectId = '';
   openGroup = '';
+  openSet = '';
   $('add').hidden = true;
   if (dylibs.length) {
     view = 'dylibs';
@@ -373,6 +432,8 @@ async function loadUrl() {
       base = payload.url || src.href;
     }
     if (id !== loadId) return;
+    inspectRepo = src.origin === location.origin ? '' : src.href;
+    inspectRepoName = String((data && (data.name || data.repoName || data.title)) || '');
     show(data, base, src.origin === location.origin);
   } catch (err) {
     if (id !== loadId) return;
@@ -395,6 +456,8 @@ $('file').addEventListener('change', async () => {
   try {
     const data = JSON.parse(await file.text());
     if (id !== loadId) return;
+    inspectRepo = 'file:' + file.name;
+    inspectRepoName = file.name;
     show(data, location.href, false);
   } catch (err) {
     if (id !== loadId) return;
@@ -404,7 +467,8 @@ $('file').addEventListener('change', async () => {
 
 $('filter').addEventListener('input', render);
 $('back').addEventListener('click', () => {
-  openGroup = '';
+  if (openSet) openSet = '';
+  else openGroup = '';
   $('filter').value = '';
   render();
 });
@@ -444,7 +508,9 @@ $('add').addEventListener('click', async () => {
         id: inspectId,
         names,
         app: inspectApp && inspectApp.name,
-        bundleId: inspectApp && inspectApp.bundleId
+        bundleId: inspectApp && inspectApp.bundleId,
+        repo: inspectRepo,
+        repoName: inspectRepoName
       })
     });
     const payload = await res.json();

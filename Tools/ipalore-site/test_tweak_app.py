@@ -80,6 +80,7 @@ class TweakAppTest(unittest.TestCase):
         self.assertLess(patch_at, tweak_at)
         self.assertIn(">Tweak it</button>", script)
         self.assertIn("/api/app/tweak", script)
+        self.assertIn("Choose a repo set", script)
         self.assertIn("Download tweaked IPA", script)
 
     def test_matches_acquired_dylibs_by_bundle_id_or_app_name(self) -> None:
@@ -112,6 +113,41 @@ class TweakAppTest(unittest.TestCase):
             self.assertEqual(zin.read("Payload/App.app/Frameworks/CrashFix.dylib"), b"crash")
             self.assertEqual(zin.read("Payload/App.app/Frameworks/PREMiUM.dylib"), b"premium")
             self.assertNotIn("Payload/App.app/Frameworks/Skip.dylib", zin.namelist())
+
+    def test_tweak_asks_which_repo_set_to_use(self) -> None:
+        folder = self.library / "AudioMack (com.audiomack.iphone)"
+        for set_id, name, payload in (("aaaa1111bbbb2222", "Repo One", b"one"), ("cccc3333dddd4444", "Repo Two", b"two")):
+            dest = folder / set_id
+            dest.mkdir()
+            (dest / "set.json").write_text(json.dumps({"repo": "https://" + name.replace(" ", "").lower() + ".example/repo.json", "name": name}) + "\n", encoding="utf-8")
+            (dest / "Repo.dylib").write_bytes(payload)
+        versions = {
+            "versions": [{
+                "versionString": "8.12.1",
+                "versionId": "cur",
+                "decrypted": True,
+                "file": "/files/audiomack.ipa",
+                "icon": APP["icon"],
+            }]
+        }
+        with mock.patch.object(app_server, "_library_row", return_value=APP), mock.patch.object(
+            app_server, "app_versions_payload", return_value=(200, versions)
+        ):
+            status, payload = app_server.tweak_app_version("job_audio", "8.12.1")
+            self.assertEqual(status, 409)
+            self.assertEqual(sorted(row["name"] for row in payload["sets"]), ["Repo One", "Repo Two", "Saved library"])
+            status, payload = app_server.tweak_app_version("job_audio", "8.12.1", repo_set="aaaa1111bbbb2222")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["dylibs"], ["Repo.dylib"])
+        dest = self.files / "Audiomack_-_Play_Music_Offline_v8.12.1-tweaked.ipa"
+        with zipfile.ZipFile(dest) as zin:
+            self.assertEqual(zin.read("Payload/App.app/Frameworks/Repo.dylib"), b"one")
+            self.assertNotIn("Payload/App.app/Frameworks/CrashFix.dylib", zin.namelist())
+        for set_id in ("aaaa1111bbbb2222", "cccc3333dddd4444"):
+            dest_dir = folder / set_id
+            (dest_dir / "Repo.dylib").unlink()
+            (dest_dir / "set.json").unlink()
+            dest_dir.rmdir()
 
     def test_tweak_requires_a_decrypted_version(self) -> None:
         versions = {"versions": [{"versionString": "8.12.1", "versionId": "cur", "decrypted": False, "file": ""}]}
