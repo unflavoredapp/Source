@@ -77,10 +77,11 @@
   function shareIcon() {
     return "<svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"12\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"17\" cy=\"6.5\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><circle cx=\"17\" cy=\"17.5\" r=\"2.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M8 11l7-3.5M8 13l7 3.5\"/></svg>";
   }
-  function actionRow(downloadHref, decryptLabel) {
-    return "<div class=\"action-row\">" +
+  function actionRow(downloadHref, decryptLabel, statusLabel) {
+    return "<div class=\"action-row" + (downloadHref ? " has-download" : "") + "\">" +
       (downloadHref ? downloadLink(downloadHref, "Download for free") : "") +
       (decryptLabel ? "<button class=\"action-decrypt\" id=\"versionDecrypt\" type=\"button\">" + decryptIcon() + "<span>" + esc(decryptLabel) + "</span></button>" : "") +
+      (!downloadHref && !decryptLabel && statusLabel ? "<div class=\"action-status\">" + esc(statusLabel) + "</div>" : "") +
       "<button class=\"action-share\" id=\"versionShare\" type=\"button\" aria-label=\"Share\">" + shareIcon() + "</button>" +
     "</div>";
   }
@@ -683,26 +684,17 @@
       return;
     }
     if (mine && mine.status === "waiting") {
-      box.innerHTML = actionRow("", "") + "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
+      box.innerHTML = actionRow("", "", "Waiting for approval");
       bindActionRow(row);
       return;
     }
     if (mine && mine.jobId && mine.status !== "denied" && mine.status !== "failed") {
-      box.innerHTML = actionRow("", "") + "<p class=\"decrypt-ready\">Decrypting " + esc(row.versionString) + "…</p>";
+      box.innerHTML = actionRow("", "", "Decrypting " + row.versionString);
       bindActionRow(row);
       watchAppVersionJob(mine.jobId);
       return;
     }
-    var decryptLabel = "Decrypt IPA";
-    var note = "";
-    if (!quota.signedIn) {
-      note = "This version is not decrypted yet. Staff will approve the request.";
-    } else if (quota.unlimited || (Number(quota.freeDecryptsLeft || 0) > 0 && Number(quota.freeBytesLeft || 1) > 0)) {
-      note = quota.staff || quota.unlimited ? "Push this version to the phone worker" : quotaHint(quota);
-    } else {
-      note = (quotaHint(quota) || "No decrypts left.") + " Staff will approve this request.";
-    }
-    box.innerHTML = actionRow("", decryptLabel) + "<p class=\"hint left\">" + esc(note) + "</p>";
+    box.innerHTML = actionRow("", "Decrypt IPA");
     bindActionRow(row);
   }
 
@@ -811,7 +803,7 @@
         return;
       }
       if (!signedIn && result.body && result.body.status === "waiting" && $("versionAction")) {
-        $("versionAction").innerHTML = actionRow("", "") + "<p class=\"decrypt-ready\">Waiting for admin staff to approve.</p>";
+        $("versionAction").innerHTML = actionRow("", "", "Waiting for approval");
         bindActionRow(row);
         return;
       }

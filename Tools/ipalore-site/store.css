@@ -666,16 +666,19 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
   display: flex;
   align-items: stretch;
   gap: 8px;
-  margin: 8px 0 0;
+  margin: 10px 0 0;
 }
 .action-row .download {
+  order: 1;
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
   margin: 0;
 }
 .action-decrypt,
-.action-share {
+.action-share,
+.action-status {
+  order: 1;
   border: 0;
   border-radius: 12px;
   background: #2c2c2e;
@@ -685,16 +688,33 @@ h1 .ui-icon { width: 22px; height: 22px; margin-right: 8px; vertical-align: -3px
   justify-content: center;
   gap: 8px;
   height: 48px;
-  cursor: pointer;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
+  min-width: 0;
 }
+.action-decrypt,
+.action-share { cursor: pointer; }
 .action-decrypt {
   padding: 0 14px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 650;
   white-space: nowrap;
 }
-.action-share { width: 48px; padding: 0; }
+.action-status {
+  color: #d1d1d6;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 0 12px;
+}
+.action-share {
+  order: 2;
+  flex: 0 0 48px;
+  width: 48px;
+  padding: 0;
+}
+.action-row.has-download .action-decrypt {
+  order: 3;
+  flex: 1 1 100%;
+}
 .action-decrypt:disabled { opacity: 0.6; }
 .download {
   display: flex;
