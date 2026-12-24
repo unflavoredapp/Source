@@ -225,7 +225,11 @@
           "<li><a href=\"/request\">Request decrypt</a></li>" +
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
-        "</ul></div>" +
+        "</ul>" +
+        "<a class=\"foot-promo\" href=\"https://github.com/unflavoredapp/imsg\" rel=\"noopener\">" +
+          "<strong>imsg</strong>" +
+          "<span>iMessage from Telegram</span>" +
+        "</a></div>" +
         "<p class=\"copy\">© " + new Date().getFullYear() + " FairDump. All rights reserved.</p>" +
       "</footer>"
     );
