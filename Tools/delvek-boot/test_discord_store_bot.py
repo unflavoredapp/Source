@@ -67,6 +67,11 @@ class DiscordStoreBotTest(unittest.TestCase):
         self.assertEqual(api.posts, 1)
         self.assertEqual(api.patches, 1)
 
+        def emit(msg):
+            return bridge.emit(msg)
+
+        self.assertEqual(emit(discord_store_bot.Outgoing(chat, " again", edit_message_id=first)), first)
+
     def test_discord_ids_do_not_collide_with_telegram_ids(self) -> None:
         self.assertNotEqual(discord_store_bot.namespaced_id(8488643900), 8488643900)
         self.assertEqual(

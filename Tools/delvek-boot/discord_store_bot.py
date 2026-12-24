@@ -281,8 +281,8 @@ def run() -> None:
     book = SessionBook(root / "discord-sessions")
     bridge_holder: dict[str, DiscordBridge] = {}
 
-    def emit(msg: Outgoing) -> None:
-        bridge_holder["bridge"].emit(msg)
+    def emit(msg: Outgoing) -> int | None:
+        return bridge_holder["bridge"].emit(msg)
 
     bot = StoreBot(book, emit, data_root=root, spawn=True)
     bridge = DiscordBridge(api, bot)
