@@ -66,7 +66,7 @@
     });
   }
   function uiIcon(name) {
-    return "<img class=\"ui-icon\" src=\"/icons/" + esc(name) + ".png?v=1\" alt=\"\" aria-hidden=\"true\">";
+    return "<img class=\"ui-icon\" src=\"/icons/" + esc(name) + ".png?v=2\" alt=\"\" aria-hidden=\"true\">";
   }
   function downloadLink(href, label) {
     return "<a class=\"download\" href=\"" + esc(href) + "\">" + uiIcon("download") + "<span>" + esc(label) + "</span></a>";
@@ -225,7 +225,11 @@
           "<li><a href=\"/request\">Request decrypt</a></li>" +
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
-        "</ul></div>" +
+        "</ul>" +
+        "<a class=\"foot-promo\" href=\"/imsg\">" +
+          "<strong>imsg</strong>" +
+          "<span>iMessage from Telegram</span>" +
+        "</a></div>" +
         "<p class=\"copy\">© " + new Date().getFullYear() + " FairDump. All rights reserved.</p>" +
       "</footer>"
     );
@@ -518,28 +522,16 @@
     return downloadPlatform(raw);
   }
 
-  var DEVICE_ICONS = {
-    "iPhone": "M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 15h2",
-    "iPad": "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm5 15h2",
-    "iPod": "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zm1 3h6v7H9zm3 10.2a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2z",
-    "Apple TV": "M4 6h16v10H4zm5 12h6M12 16v2",
-    "Apple Vision": "M3 10c2.2-3 5-4.5 9-4.5S18.8 7 21 10c-1.2 3.2-3.4 5-6 5-1.2 0-2.2-.6-3-1.6C11.2 14.4 10.2 15 9 15c-2.6 0-4.8-1.8-6-5z",
-    "TestFlight": "M4 12l16-7-4 14-4-5-5-2zm8 2l2 5",
-    "Apple Watch": "M9 3h6l1 3v12l-1 3H9l-1-3V6zm2 6h2"
-  };
-
   function deviceIcon(name) {
     var image = name === "iPhone" ? "iphone"
       : name === "iPad" ? "ipad"
       : name === "Apple TV" ? "appletv"
       : name === "Apple Vision" ? "vision-ok"
       : name === "Apple Watch" ? "watch"
+      : name === "TestFlight" ? "testflight"
       : "";
-    if (image) {
-      return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
-    }
-    var path = DEVICE_ICONS[name] || DEVICE_ICONS.iPhone;
-    return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\"><svg viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"" + path + "\"/></svg></span>";
+    if (!image) return "";
+    return "<span class=\"device-icon\" title=\"" + esc(name) + "\" aria-label=\"" + esc(name) + "\">" + uiIcon(image) + "</span>";
   }
 
   function deviceIcons(names) {
@@ -566,7 +558,10 @@
         : platform === "testflight" ? ["TestFlight"].concat(app.devices || [])
         : ((app.devices && app.devices.length) ? app.devices : ["iPhone", "iPad"])
     );
-    var deviceHtml = uiIcon("iphone-switch") + deviceIcons(devices);
+    if (app && app.testflight && devices.indexOf("TestFlight") < 0) {
+      devices = ["TestFlight"].concat(devices);
+    }
+    var deviceHtml = deviceIcons(devices);
     if ($("deviceLine") && $("deviceLine").getAttribute("data-painted") !== deviceHtml) {
       $("deviceLine").innerHTML = deviceHtml;
       $("deviceLine").setAttribute("data-painted", deviceHtml);
@@ -600,7 +595,7 @@
 
   function paintPlatformPick(root, platform, onPick) {
     if (!root) return;
-    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", watchos: "watch", testflight: "open" };
+    var platformIcons = { iphone: "iphone", ipad: "ipad", appletv: "remote", visionos: "vision", watchos: "watch", testflight: "testflight" };
     root.querySelectorAll("button").forEach(function (button) {
       var key = button.getAttribute("data-platform") || "iphone";
       if (!button.getAttribute("data-icon") && platformIcons[key]) {
@@ -644,7 +639,7 @@
     var marks = {
       requests: ["bell", "My Requests"],
       library: ["library", "My Library"],
-      upgrade: ["sparkle", "Upgrade account"],
+      upgrade: ["sparkle", "Upgrade"],
       password: ["pen", ""],
       settings: ["flash-off", ""],
       redeem: ["download", ""]
@@ -672,54 +667,122 @@
     button.addEventListener("click", function () { requestPatch(app); });
   }
 
+  function versionIsDecrypted(row, app) {
+    if (!row) return false;
+    var quota = appVersionState.quota || {};
+    var requests = quota.requests || [];
+    var mine = requests.filter(function (item) {
+      return String(item.versionId || "") === String(row.versionId || "")
+        && downloadPlatform(item.platform) === downloadPlatform(appVersionState.platform);
+    })[0];
+    if (mine && mine.ready && safeFile(mine.file)) return true;
+    if (row.decrypted && safeFile(row.file)) return true;
+    if (!row.versionId && safeFile(app.file) && String(row.versionString || "") === String(app.version || "")) return true;
+    return false;
+  }
+
+  function patchNotice(card, title, detail, icon) {
+    var mark = icon ? "<img class=\"patch-lock\" src=\"" + esc(icon) + "\" alt=\"\">" : "";
+    card.innerHTML = mark + "<div><strong>" + esc(title) + "</strong><p>" + esc(detail) + "</p></div>";
+  }
+
+  var decryptFirstDetail = "A patch can only be added to a decrypted IPA. This version is still encrypted, so there is no file to repackage yet. Tap Decrypt IPA, wait until the download is ready, then tap Need a Patch again.";
+
+  function showDecryptFirst(card) {
+    patchNotice(card, "Decrypt this version first", decryptFirstDetail, "/icons/encrypted.png?v=2");
+  }
+
   function requestPatch(app) {
     var card = $("patchCard");
     var row = selectedVersion();
     if (!card) return;
     card.hidden = false;
-    if (!row && !appVersionState.versions.length) {
-      card.innerHTML = "<p>Loading versions.</p>";
-      var tries = 0;
-      var wait = setInterval(function () {
-        tries += 1;
-        if (selectedVersion() || tries > 20) {
-          clearInterval(wait);
-          requestPatch(app);
-        }
-      }, 250);
+    if (!row && appVersionState.versions.length) {
+      patchNotice(card, "Pick a version first", "Choose the version you want to patch from the version list.");
       return;
     }
-    if (!row) {
-      card.innerHTML = "<p>Pick a version first.</p>";
+    if (row && !versionIsDecrypted(row, app)) {
+      showDecryptFirst(card);
       return;
     }
-    card.innerHTML = "<p>Putting the patch into this IPA.</p>";
-    fetch("/api/app/patch", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: app.id || "",
-        version: row.versionString || "",
-        platform: appVersionState.platform || "iphone"
-      })
-    }).then(function (res) {
-      return res.json().then(function (body) { return { ok: res.ok, body: body }; });
-    }).then(function (result) {
-      var data = result.body || {};
-      if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
-      var icon = data.icon || iconOf(app);
-      card.innerHTML =
-        "<img src=\"" + esc(icon) + "\" alt=\"\">" +
-        "<div><strong>" + esc(data.title || app.title || "App") + "</strong>" +
-        "<p>Version " + esc(data.version || row.versionString || "") + "</p>" +
-        (data.bundleId ? "<p>" + esc(data.bundleId) + "</p>" : "") +
-        "<p>Fixed: " + esc(data.fixed || "") + "</p>" +
-        "<p>" + esc(data.thanks || "Thanks mrzefv") + "</p>" +
-        (data.file ? "<a class=\"patch-download\" href=\"" + esc(data.file) + "\">Download patched IPA</a>" : "") +
-        "</div>";
-    }).catch(function (err) {
-      card.innerHTML = "<p>" + esc(err.message || "Could not patch this IPA.") + "</p>";
+    var versionLabel = $("detailVersion");
+    var versionText = (row && row.versionString) || (versionLabel && versionLabel.textContent) || app.version || "";
+    var icon = (row && row.icon) || iconOf(app);
+    card.innerHTML =
+      "<img src=\"" + esc(icon) + "\" alt=\"\">" +
+      "<div><strong>" + esc(app.title || "App") + "</strong>" +
+      "<p>Version " + esc(versionText) + "</p>" +
+      (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
+      "<p>Fixed: iCloud, app groups, Siri, and VPN</p>" +
+      "<p class=\"patch-thanks\"><img class=\"mrzefv-mark\" src=\"/icons/mrzefv.png?v=1\" alt=\"\"> by MrZEfv</p>" +
+      "<a class=\"patch-download\" href=\"#\" id=\"patchDownload\">Download patched IPA</a>" +
+      "</div>";
+    var download = $("patchDownload");
+    var readyFile = "";
+    function startPatch(version) {
+      return fetch("/api/app/patch", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: app.id || "",
+          version: version,
+          platform: appVersionState.platform || "iphone"
+        })
+      }).then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+      }).then(function (result) {
+        var data = result.body || {};
+        if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
+        readyFile = data.file || "";
+        if (download && readyFile) download.setAttribute("href", readyFile);
+        return readyFile;
+      });
+    }
+    var patching;
+    if (row) {
+      patching = startPatch(row.versionString || versionText);
+    } else {
+      patching = new Promise(function (resolve, reject) {
+        var tries = 0;
+        var wait = setInterval(function () {
+          tries += 1;
+          var ready = selectedVersion();
+          if (ready) {
+            clearInterval(wait);
+            if (!versionIsDecrypted(ready, app)) {
+              reject(new Error("decrypt-first"));
+              return;
+            }
+            startPatch(ready.versionString || versionText).then(resolve, reject);
+          } else if (tries > 40) {
+            clearInterval(wait);
+            reject(new Error("Could not patch this IPA."));
+          }
+        }, 100);
+      });
+    }
+    if (download) {
+      download.addEventListener("click", function (event) {
+        if (readyFile) return;
+        event.preventDefault();
+        patching.then(function (file) {
+          if (file) location.href = file;
+        }).catch(function (err) {
+          if (err && err.message === "decrypt-first") {
+            showDecryptFirst(card);
+            return;
+          }
+          patchNotice(card, "Could not patch this IPA", err.message || "The patch could not be added to this version.");
+        });
+      });
+    }
+    patching.catch(function (err) {
+      if (err && err.message === "decrypt-first") {
+        showDecryptFirst(card);
+        return;
+      }
+      patchNotice(card, "Could not patch this IPA", err.message || "The patch could not be added to this version.");
     });
   }
 
@@ -866,9 +929,10 @@
         paintVersionAction();
         return;
       }
-      if (!signedIn && result.body && result.body.status === "waiting" && $("versionAction")) {
-        $("versionAction").innerHTML = actionRow("", "", "Waiting for approval");
+      if (!signedIn && result.body && result.body.jobId && $("versionAction")) {
+        $("versionAction").innerHTML = actionRow("", "", "Decrypting " + (row.versionString || ""));
         bindActionRow(row);
+        watchAppVersionJob(result.body.jobId);
         return;
       }
       loadAppVersions(app);
@@ -1297,7 +1361,8 @@
     if (!status) return;
     refreshLogin().then(function (user) {
       if (!user) {
-        status.hidden = true;
+        status.hidden = false;
+        status.textContent = "Guests get 1 decrypt a day. Log in for 15.";
         return;
       }
       fetch("/api/account/request-status", { credentials: "same-origin" })
@@ -1386,7 +1451,7 @@
     if (decryptPoll) clearInterval(decryptPoll);
     var sawProgress = false;
     function tick() {
-      fetch("/api/account/job?id=" + encodeURIComponent(jobId), { credentials: "same-origin" })
+      fetch((signedInUser ? "/api/account/job?id=" : "/api/guest/job?id=") + encodeURIComponent(jobId), { credentials: "same-origin" })
         .then(function (res) {
           return res.json().then(function (body) { return { ok: res.ok, body: body }; });
         })
@@ -1540,6 +1605,12 @@
     var current = versionState.versions.filter(function (row) { return row.isCurrent; })[0] || versionState.versions[0];
     versionState.selected = current ? String(current.versionId || current.versionString) : "";
     pick.hidden = false;
+    if ($("requestStatus")) {
+      $("requestStatus").hidden = false;
+      $("requestStatus").textContent = data.unlimited
+        ? "Unlimited decrypts"
+        : ((Number(data.freeDecryptsLeft || 0)) + " decrypt" + (Number(data.freeDecryptsLeft || 0) === 1 ? "" : "s") + " left · 24 hours");
+    }
     if ($("decryptRun")) $("decryptRun").hidden = true;
     var app = data.app || {};
     if ($("versionName")) $("versionName").textContent = app.trackName || query;
@@ -1634,20 +1705,16 @@
         }
         return;
       }
-      if (!signedInUser && result.body && result.body.status === "waiting") {
+      if (!signedInUser && result.body && result.body.status === "queued" && result.body.jobId) {
         if ($("versionPick")) $("versionPick").hidden = true;
-        var status = $("requestStatus");
-        if (status) {
-          status.hidden = false;
-          status.textContent = "Waiting for admin staff to approve.";
-        }
+        showDecryptRun(result.body.request || { jobId: result.body.jobId, trackName: ($("versionName") && $("versionName").textContent) || "", versionString: "" });
         return;
       }
       if ($("versionPick")) $("versionPick").hidden = true;
       if ($("decryptRun")) $("decryptRun").hidden = true;
       if ($("requestVersionMenu")) $("requestVersionMenu").hidden = true;
       paintRequestStatus();
-      if (document.querySelector(".apps-btn")) openAppsMenu();
+      if (signedInUser && document.querySelector(".apps-btn")) openAppsMenu();
     }).catch(function () {
       if (error) {
         error.hidden = false;
@@ -1740,15 +1807,22 @@
         var tokenValue = $("tokenValue");
         if (tokenValue && account.libraryToken) tokenValue.textContent = account.libraryToken;
         paintFooter(apps);
+      }).catch(function () {
+        if ($("libraryEmpty")) {
+          $("libraryEmpty").hidden = false;
+          $("libraryEmpty").textContent = "Could not load your library.";
+        }
       });
     });
     var tokenBtn = $("tokenBtn");
     if (tokenBtn) {
       tokenBtn.addEventListener("click", function () {
         fetch("/api/account/token", { method: "POST", credentials: "same-origin" })
-          .then(function (res) { return res.json(); })
-          .then(function (data) {
-            if ($("tokenValue")) $("tokenValue").textContent = data.token || "";
+          .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+          .then(function (result) {
+            if ($("tokenValue")) $("tokenValue").textContent = result.ok ? (result.body.token || "") : "Could not create a token.";
+          }).catch(function () {
+            if ($("tokenValue")) $("tokenValue").textContent = "Could not create a token.";
           });
       });
     }
@@ -1859,16 +1933,121 @@
           $("requestsEmpty").textContent = "No requests found.";
         }
         paintFooter(apps);
+      }).catch(function () {
+        if ($("requestsEmpty")) {
+          $("requestsEmpty").hidden = false;
+          $("requestsEmpty").textContent = "Could not load your requests.";
+        }
       });
     });
   }
 
+  function settingsRole(status) {
+    if (status && status.founder) return "Admin";
+    if (status && status.staff) return "Staff";
+    return "User";
+  }
+
+  function settingsQuota(status) {
+    status = status || {};
+    if (status.unlimited) return "Unlimited";
+    var left = Number(status.freeDecryptsLeft || 0);
+    var total = Number(status.freeDecrypts || 0);
+    var bytes = Number(status.freeBytesLeft || 0);
+    var gb = (bytes / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, "");
+    return left + " of " + total + " decrypts left · " + gb + " GB left · 24 hours";
+  }
+
+  function renderStaffRequests() {
+    var section = $("staffRequests");
+    var list = $("staffRequestList");
+    if (!section || !list) return;
+    fetch("/api/account/user-requests", { credentials: "same-origin" })
+      .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+      .then(function (result) {
+        if (!result.ok) {
+          section.hidden = true;
+          return;
+        }
+        var rows = (result.body && result.body.requests) || [];
+        section.hidden = false;
+        list.innerHTML = rows.map(function (row) {
+          var who = row.guestId ? ("Guest" + (row.ip ? " · " + row.ip : "")) : (row.username ? ("@" + row.username) : ("User " + (row.userId || "")));
+          var meta = [who, row.versionString, platformLabel(row.platform), ago(row.at)].filter(Boolean).join(" · ");
+          return "<div class=\"staff-request\">" +
+            "<span><strong>" + esc(row.trackName || "App") + "</strong><small>" + esc(meta) + "</small></span>" +
+            "<span class=\"staff-actions\">" +
+              "<button type=\"button\" data-approve=\"" + esc(row.id || "") + "\">Approve</button>" +
+              "<button class=\"deny\" type=\"button\" data-deny=\"" + esc(row.id || "") + "\">Deny</button>" +
+            "</span>" +
+          "</div>";
+        }).join("");
+        if ($("staffRequestsEmpty")) $("staffRequestsEmpty").hidden = rows.length > 0;
+        list.querySelectorAll("[data-approve], [data-deny]").forEach(function (button) {
+          button.addEventListener("click", function () {
+            var approve = button.hasAttribute("data-approve");
+            button.disabled = true;
+            fetch("/api/account/user-requests", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                id: button.getAttribute(approve ? "data-approve" : "data-deny") || "",
+                action: approve ? "approve" : "deny"
+              })
+            }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+              .then(function (saved) {
+                if (!saved.ok) {
+                  button.disabled = false;
+                  if ($("staffRequestsEmpty")) {
+                    $("staffRequestsEmpty").hidden = false;
+                    $("staffRequestsEmpty").textContent = (saved.body && saved.body.error) || "Could not update that request.";
+                  }
+                  return;
+                }
+                if ($("staffRequestsEmpty")) $("staffRequestsEmpty").textContent = "No user requests waiting.";
+                renderStaffRequests();
+              }).catch(function () {
+                button.disabled = false;
+              });
+          });
+        });
+      }).catch(function () {
+        section.hidden = true;
+      });
+  }
+
   function renderSettings(user) {
     if ($("settingsUser")) $("settingsUser").textContent = loginLabel(user);
+    if ($("settingsLoginId") || $("settingsPassword") || $("settingsLibrary") || $("settingsRequests")) {
+      Promise.all([
+        fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }),
+        fetch("/api/account/request-status", { credentials: "same-origin" }).then(function (res) { return res.json(); })
+      ]).then(function (pair) {
+        var account = pair[0] || {};
+        var status = pair[1] || {};
+        if ($("settingsLoginId")) $("settingsLoginId").textContent = account.loginId || "—";
+        if ($("settingsRole")) $("settingsRole").textContent = settingsRole(status);
+        if ($("settingsQuota")) $("settingsQuota").textContent = settingsQuota(status);
+        if ($("settingsPassword")) $("settingsPassword").textContent = account.hasPassword ? "Set" : "Not set";
+        if ($("settingsLibrary")) $("settingsLibrary").textContent = String((account.library || []).length) + " apps";
+        if ($("settingsRequests")) $("settingsRequests").textContent = String((account.requests || []).length);
+        if (status.staff || status.founder) renderStaffRequests();
+      }).catch(function () {
+        if ($("settingsUser")) $("settingsUser").textContent = "Could not load account settings.";
+      });
+    }
     var form = $("passwordForm");
     if (!form) return;
+    fetch("/api/account", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (account) {
+      var loginId = account && account.loginId;
+      if ($("passwordHint") && loginId) {
+        $("passwordHint").textContent = "Use at least 8 characters. Then you can sign in with login ID " + loginId + " and this password.";
+      }
+    }).catch(function () {});
     form.addEventListener("submit", function (event) {
       event.preventDefault();
+      var status = $("passwordStatus");
       fetch("/api/account/password", {
         method: "POST",
         credentials: "same-origin",
@@ -1876,35 +2055,13 @@
         body: JSON.stringify({ password: ($("newPassword") || {}).value || "" })
       }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
         .then(function (result) {
-          if ($("passwordStatus")) {
-            $("passwordStatus").textContent = result.ok
-              ? "Password saved. You can sign in with your Telegram username."
-              : "Use at least 8 characters.";
-          }
-        });
-    });
-  }
-
-  function renderRedeem() {
-    var form = $("redeemForm");
-    if (!form) return;
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      fetch("/v1/grants/redeem", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code: ($("loreCode") || {}).value || "",
-          token: ($("grantToken") || {}).value || ""
-        })
-      }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
-        .then(function (result) {
-          if ($("redeemStatus")) {
-            $("redeemStatus").textContent = result.ok ? "Grant redeemed." : ((result.body && result.body.error) || "Redeem failed.");
-          }
-        })
-        .catch(function () {
-          if ($("redeemStatus")) $("redeemStatus").textContent = "Redeem failed.";
+          if (!status) return;
+          status.textContent = result.ok
+            ? "Password saved. You can sign in with your login ID and this password."
+            : "Use at least 8 characters.";
+          if (result.ok && $("newPassword")) $("newPassword").value = "";
+        }).catch(function () {
+          if (status) status.textContent = "Could not save that password.";
         });
     });
   }
@@ -1933,23 +2090,15 @@
     if (page === "diagnostics") renderDiagnostics();
     if (page === "library") renderLibrary();
     if (page === "requests") renderRequests();
-    if (page === "settings" || page === "password" || page === "redeem") requireAccount(function () {});
-    if (page === "upgrade") requireAccount(function () {
-      var pay = $("payBtn");
-      if (!pay) return;
-      pay.addEventListener("click", function () {
-        var status = $("payStatus");
-        if (!status) return;
-        status.hidden = false;
-        status.textContent = "Crypto payment is not connected yet.";
-      });
-    });
+    if (page === "settings" || page === "password") requireAccount(renderSettings);
+    if (page === "redeem") requireAccount(function () {});
+    if (page === "upgrade") requireAccount(function () {});
     fetch("/api/apps").then(function (res) { return res.json(); }).then(function (data) {
       apps = Array.isArray(data.apps) ? data.apps : [];
       if (page === "home") renderHome();
       else if (page === "apps") renderApps();
       else if (page === "app") renderApp();
-      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem") paintFooter(apps);
+      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg") paintFooter(apps);
     }).catch(function () {
       var empty = $("empty") || $("recent");
       if (empty) empty.textContent = "Library unavailable.";
