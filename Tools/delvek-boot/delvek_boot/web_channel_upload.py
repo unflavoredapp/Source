@@ -222,7 +222,7 @@ def upload_one(job: dict, *, root: Path, token: str = "") -> dict:
     version = str(meta.get("versionString") or "").strip()
     if not version and str(meta.get("decryptVia") or "").strip().lower() == "testflight":
         version = "TestFlight beta"
-    lock = channel_cache.upload_lock(adam, version) if adam and version else None
+    lock = channel_cache.upload_lock(adam, version, root=root) if adam and version else None
     if lock:
         lock.acquire()
     try:
