@@ -454,8 +454,10 @@
             "</div>" +
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
             "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
-            "<button class=\"patch-ask\" id=\"patchAsk\" type=\"button\">Need a Patch?</button>" +
-            "<button class=\"patch-ask\" id=\"tweakAsk\" type=\"button\">Tweak it</button>" +
+            "<div class=\"patch-actions\">" +
+              "<button class=\"patch-icon\" id=\"tweakAsk\" type=\"button\" aria-label=\"Tweak it\" title=\"Tweak it\"><img src=\"/tweak-icon.png\" alt=\"\"></button>" +
+              "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\" aria-label=\"Need a Patch?\" title=\"Need a Patch?\"><img src=\"/patch-icon.png\" alt=\"\"></button>" +
+            "</div>" +
           "</div>" +
         "</div>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +

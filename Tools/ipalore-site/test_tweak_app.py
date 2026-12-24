@@ -73,12 +73,15 @@ class TweakAppTest(unittest.TestCase):
             zout.writestr("Payload/App.app/Info.plist", info)
             zout.writestr("Payload/App.app/App", _macho_with_slack())
 
-    def test_page_puts_tweak_it_under_need_a_patch(self) -> None:
+    def test_page_puts_tweak_and_patch_icons_on_one_row(self) -> None:
         script = Path(__file__).with_name("store.js").read_text(encoding="utf-8")
         patch_at = script.index('id=\\"patchAsk\\"')
         tweak_at = script.index('id=\\"tweakAsk\\"')
-        self.assertLess(patch_at, tweak_at)
-        self.assertIn(">Tweak it</button>", script)
+        self.assertLess(tweak_at, patch_at)
+        self.assertIn('src=\\"/tweak-icon.png\\"', script)
+        self.assertIn('src=\\"/patch-icon.png\\"', script)
+        self.assertIn('aria-label=\\"Tweak it\\"', script)
+        self.assertIn('aria-label=\\"Need a Patch?\\"', script)
         self.assertIn("/api/app/tweak", script)
         self.assertIn("Choose a repo set", script)
         self.assertIn("Download tweaked IPA", script)
