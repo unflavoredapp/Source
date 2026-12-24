@@ -180,6 +180,52 @@ class BotStatsTests(unittest.TestCase):
                     4 * 1024 * 1024 * 1024,
                 )
 
+    def test_discord_identity_stays_beside_telegram(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bot_stats.set_bot_identity(
+                bot_id=9185327954,
+                username="FairDumpBot",
+                first_name="FairDump",
+                root=root,
+            )
+            bot_stats.set_discord_bot_identity(
+                bot_id=1585579718462406738,
+                username="FairDump",
+                first_name="FairDump",
+                root=root,
+            )
+            discord_chat = 4611686018427387904 | 4242
+            bot_stats.record_message(
+                chat_id=discord_chat,
+                text="/start",
+                username="discorder",
+                first_name="Discord User",
+                root=root,
+            )
+            bot_stats.record_decrypt(
+                chat_id=discord_chat,
+                adam="99",
+                ok=True,
+                detail="App",
+                username="discorder",
+                root=root,
+            )
+            snap = bot_stats.snapshot(root)
+            self.assertEqual(snap["bot"]["username"], "FairDumpBot")
+            self.assertEqual(snap["bot"]["id"], 9185327954)
+            self.assertEqual(snap["discordBot"]["username"], "FairDump")
+            self.assertEqual(snap["discordBot"]["id"], 1585579718462406738)
+            self.assertTrue(snap["discordBot"]["lastActivityAt"])
+            chat = snap["chats"][str(discord_chat)]
+            self.assertEqual(chat["username"], "discorder")
+            self.assertEqual(chat["source"], "discord")
+            self.assertEqual(chat["discordId"], "4242")
+            decrypt = [e for e in snap["events"] if e.get("kind") == "decrypt_ok"][0]
+            self.assertEqual(decrypt["source"], "discord")
+            self.assertEqual(decrypt["discordId"], "4242")
+            self.assertEqual(decrypt["username"], "discorder")
+
     def test_suspend_and_restore(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

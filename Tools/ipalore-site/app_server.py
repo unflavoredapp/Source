@@ -4780,6 +4780,7 @@ def build_user_detail(raw: dict, chat_id: str) -> dict | None:
                 break
     if not isinstance(chat, dict):
         return None
+    chat = _annotate_bot_identity(dict(chat))
     events = raw.get("events") if isinstance(raw.get("events"), list) else []
     cid = str(chat.get("chatId") or chat_id)
     mine = [
@@ -4787,6 +4788,9 @@ def build_user_detail(raw: dict, chat_id: str) -> dict | None:
         if isinstance(e, dict) and str(e.get("chatId") or "") == cid
     ]
     mine_sorted = list(reversed(mine[-200:]))
+    for event in mine_sorted:
+        if isinstance(event, dict):
+            _annotate_bot_identity(event)
     lore_codes = sorted({
         canonical_license_code(e.get("loreCode") or "")
         for e in mine
@@ -4882,7 +4886,7 @@ def mutate_chat_suspend(chat_id: str, *, suspended: bool, reason: str = "") -> d
             row["suspendedReason"] = ""
         raw["chats"] = chats
         events = raw.get("events") if isinstance(raw.get("events"), list) else []
-        events.append({
+        events.append(_annotate_bot_identity({
             "at": now,
             "kind": "user_suspend" if suspended else "user_restore",
             "chatId": row.get("chatId"),
@@ -4890,16 +4894,42 @@ def mutate_chat_suspend(chat_id: str, *, suspended: bool, reason: str = "") -> d
             "decrypts": int(row.get("decrypts") or 0),
             "text": row.get("suspendedReason") or ("suspended" if suspended else "restored"),
             "title": "Suspended" if suspended else "Restored",
-        })
+        }))
         raw["events"] = events[-500:]
         raw["updatedAt"] = now
         save_json(STORE_BOT_STATS, raw)
         return dict(row)
 
 
+DISCORD_ID_FLAG = 1 << 62
+
+
+def _annotate_bot_identity(row: dict) -> dict:
+    try:
+        chat_id = int(row.get("chatId"))
+    except (TypeError, ValueError):
+        return row
+    # Discord snowflakes and namespaced chat ids exceed JavaScript's safe integer range.
+    row["chatId"] = str(chat_id)
+    if chat_id & DISCORD_ID_FLAG:
+        row["source"] = "discord"
+        row["discordId"] = str(chat_id & ~DISCORD_ID_FLAG)
+    else:
+        row.setdefault("source", "telegram")
+    return row
+
+
+def _public_bot(bot: dict) -> dict:
+    row = dict(bot)
+    if row.get("id") is not None:
+        row["id"] = str(row["id"])
+    return row
+
+
 def bot_stats_payload() -> dict:
     raw = load_json(STORE_BOT_STATS, {})
     bot = raw.get("bot") if isinstance(raw.get("bot"), dict) else {}
+    discord_bot = raw.get("discordBot") if isinstance(raw.get("discordBot"), dict) else {}
     totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
     chats_map = raw.get("chats") if isinstance(raw.get("chats"), dict) else {}
     events = raw.get("events") if isinstance(raw.get("events"), list) else []
@@ -4913,12 +4943,16 @@ def bot_stats_payload() -> dict:
         codes = codes_by_chat.get(str(row.get("chatId") or ""), [])
         row["loreCodes"] = codes
         row["workers"] = workers_for_codes(codes, workers_by_code)
+        _annotate_bot_identity(row)
         chats.append(row)
     chats.sort(key=lambda c: str(c.get("lastSeenAt") or ""), reverse=True)
     # Newest first for the log feed. Web decrypt rows come from the license store.
     combined = list(events[-200:]) + web_decrypt_log_events()
     combined.sort(key=lambda row: str(row.get("at") or ""), reverse=True)
     events_sorted = attach_event_workers(combined[:200], workers_by_code)
+    for event in events_sorted:
+        if isinstance(event, dict):
+            _annotate_bot_identity(event)
     checked_in = sorted(
         [row for row in workers_by_code.values() if row.get("lastBeatAt") or row.get("jobs")],
         key=lambda row: str(row.get("lastBeatAt") or ""),
@@ -4928,7 +4962,8 @@ def bot_stats_payload() -> dict:
     return {
         "ok": True,
         "updatedAt": raw.get("updatedAt"),
-        "bot": bot,
+        "bot": _public_bot(bot),
+        "discordBot": _public_bot(discord_bot),
         "totals": {
             "users": int(totals.get("users") or len(chats)),
             "messages": int(totals.get("messages") or 0),
