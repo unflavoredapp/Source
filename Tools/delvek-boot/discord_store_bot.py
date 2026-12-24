@@ -31,7 +31,7 @@ API = "https://discord.com/api/v10"
 DISCORD_ID_FLAG = 1 << 62
 USER_AGENT = "FairDumpDiscordBot (https://fairdump.com, 1.0)"
 INTENTS = 1 | 512 | 4096 | 32768  # guilds, guild messages, DMs, message content
-MAX_UPLOAD = 25 * 1024 * 1024
+MAX_UPLOAD = 20 * 1024 * 1024
 
 PUBLIC_COMMANDS = [
     ("start", "Show how to decrypt an app"),
@@ -103,6 +103,22 @@ def _retry_after(detail: str, headers) -> float:
     if wait <= 0:
         wait = 1.0
     return min(max(wait, 0.2), 5.0)
+
+
+def publish_temp_download(path: Path) -> str:
+    payload = json.dumps({"path": str(path)}).encode()
+    req = urllib.request.Request(
+        "http://127.0.0.1:8787/api/temp-download",
+        data=payload,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=180) as res:
+        data = json.loads(res.read().decode())
+    url = str((data or {}).get("url") or "").strip()
+    if not url:
+        raise RuntimeError("Temporary download URL missing")
+    return url
 
 
 def _copied_ipa(message_id: int) -> Path | None:
@@ -213,7 +229,11 @@ class DiscordBridge:
             if path.stat().st_size <= MAX_UPLOAD:
                 sent = self.api.upload(channel_id, text or path.name, path, components)
                 return _message_id(sent)
-            text = (text + "\n" if text else "") + f"{path.name} is too large for Discord."
+            try:
+                link = publish_temp_download(path)
+                text = (text + "\n" if text else "") + f"Download, expires in 5 minutes:\n{link}"
+            except Exception:
+                text = (text + "\n" if text else "") + f"{path.name} is too large for Discord."
         body = {"content": (text or " ")[:2000], "components": components}
         if msg.edit_message_id:
             try:

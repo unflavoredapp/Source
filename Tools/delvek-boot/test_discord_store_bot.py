@@ -18,10 +18,13 @@ class _FakeAPI:
     def __init__(self) -> None:
         self.posts = 0
         self.patches = 0
+        self.uploads = 0
+        self.last_post = None
 
     def call(self, method: str, path: str, payload=None, raw=None, content_type: str = "application/json"):
         if method == "POST":
             self.posts += 1
+            self.last_post = payload
             return {"id": "100"}
         if method == "PATCH":
             self.patches += 1
@@ -29,6 +32,7 @@ class _FakeAPI:
         return {}
 
     def upload(self, channel_id: str, text: str, path: Path, components: list):
+        self.uploads += 1
         self.posts += 1
         return {"id": "101"}
 
@@ -146,6 +150,28 @@ class DiscordStoreBotTest(unittest.TestCase):
         self.assertEqual(payload, {"id": "55"})
         self.assertEqual(calls["n"], 2)
         self.assertTrue(slept.called)
+
+    def test_large_ipa_gets_a_temporary_download_link(self) -> None:
+        import tempfile
+        from unittest import mock
+
+        api = _FakeAPI()
+        bridge = discord_store_bot.DiscordBridge(api, bot=None)
+        chat = discord_store_bot.namespaced_id(42)
+        bridge.remember(chat, "chan")
+        with tempfile.TemporaryDirectory() as td:
+            ipa = Path(td) / "Spotify.ipa"
+            ipa.write_bytes(b"x" * (discord_store_bot.MAX_UPLOAD + 1))
+            with mock.patch.object(
+                discord_store_bot,
+                "publish_temp_download",
+                return_value="https://fairdump.com/t/abc/Spotify.ipa",
+            ):
+                bridge.emit(discord_store_bot.Outgoing(chat, "Spotify", document=ipa))
+        self.assertEqual(api.posts, 1)
+        self.assertEqual(api.uploads, 0)
+        self.assertIn("https://fairdump.com/t/abc/Spotify.ipa", (api.last_post or {}).get("content") or "")
+        self.assertIn("expires in 5 minutes", (api.last_post or {}).get("content") or "")
 
     def test_discord_ids_do_not_collide_with_telegram_ids(self) -> None:
         self.assertNotEqual(discord_store_bot.namespaced_id(8488643900), 8488643900)
