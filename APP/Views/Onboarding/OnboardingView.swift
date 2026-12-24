@@ -561,14 +561,13 @@ struct OnboardingView: View {
     // MARK: - 2b. Welcome Screen — FairPlay initializer (terminal mock)
     // ═══════════════════════════════════════════════════════════════════
 
-    /// Compact FairDump banner ASCII (replaces legacy DELvEK block art).
+    /// Compact FairDump banner ASCII.
     private static let brandAsciiArt: [String] = [
-        "  _             _                 ",
-        " (_)_ __   __ _| |     ___  _ __ ___ ",
-        " | | '_ \\ / _` | |    / _ \\| '__/ _ \\",
-        " | | |_) | (_| | |___| (_) | | |  __/",
-        " |_| .__/ \\__,_|_____|\\___/|_|  \\___|",
-        "   |_|                              "
+        " ___     _ ___",
+        "| __|_ _(_) _ \\ _  _ _ __  _ __",
+        "| _/ _` | |   / || | '  \\| '_ \\",
+        "|_|\\__,_|_|_|_\\\\_,_|_|_|_| .__/",
+        "                         |_|"
     ]
 
     private static let bootGreen = Color(red: 0.22, green: 0.95, blue: 0.35)
@@ -585,7 +584,7 @@ struct OnboardingView: View {
 
     private var welcomeAppVersion: String {
         // Always Bundle — fingerprint.log can stay stuck on an old mint (e.g. 0.1.0).
-        // Skip duplicate build when marketing version == CFBundleVersion (e.g. 3.8.9).
+        // Skip duplicate build when marketing version == CFBundleVersion (e.g. 5.3.7).
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         if build.isEmpty || build == version {

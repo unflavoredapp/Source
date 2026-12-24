@@ -78,7 +78,7 @@ final class RemoteDecryptWorker: ObservableObject {
             }
         }
 
-        /// Deep-link that seeds `/start IL_XXXXXX_XX` on the store bot.
+        /// Deep-link that seeds `/start Fd_XXXXXX_XX` on the store bot.
         static func telegramLinkURL(for code: String) -> URL? {
             let base = telegramBotURL.trimmingCharacters(in: .whitespacesAndNewlines)
             guard var components = URLComponents(string: base) else { return URL(string: base) }

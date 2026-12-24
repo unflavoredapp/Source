@@ -233,7 +233,7 @@ final class AirGuideStore: ObservableObject {
                     id: "fallback",
                     title: "AirGuide",
                     summary: "On-device help for AirShare — I don’t phone home to answer.",
-                    body: "Ask me about signing, Library import, loreID, or install methods. Packs refresh from fairdump.com when you’re on Wi‑Fi.",
+                    body: "Ask me about signing, Library import, FairiD, or install methods. Packs refresh from fairdump.com when you’re on Wi‑Fi.",
                     tags: ["airguide"],
                     keywords: ["help"],
                     voice: "Still here. Bundled notes only — Sync Now when you have signal."

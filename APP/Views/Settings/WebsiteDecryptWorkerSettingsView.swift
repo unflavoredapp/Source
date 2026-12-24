@@ -241,7 +241,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
             HStack(spacing: 12) {
                 iconBadge("link")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("loreID")
+                    Text("FairiD")
                         .font(.system(size: 15, weight: .semibold))
                     Text(loreCode.isEmpty ? "\(AirShareBrand.licenseCodePrefix)-…" : loreCode)
                         .font(.system(size: 12, design: .monospaced))
@@ -265,7 +265,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
                 .disabled(loreCode.isEmpty)
             }
 
-            Text("Open @FairDumpBot with your loreID so store downloads decrypt on this phone.")
+            Text("Open @FairDumpBot with your FairiD so store downloads decrypt on this phone.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
@@ -317,7 +317,7 @@ struct WebsiteDecryptWorkerSettingsView: View {
             Text("· Store-bot downloads still work without this worker; this arms the in-app FairPlay phone.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            Text("· After linking in Telegram, /worker shows this loreID’s armed state.")
+            Text("· After linking in Telegram, /worker shows this FairiD’s armed state.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
         }

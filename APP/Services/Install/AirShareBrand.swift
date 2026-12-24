@@ -34,14 +34,14 @@ enum AirShareBrand {
     static let bundleID = "com.fairdump.app"
     static let userAgentPrefix = "FairDump"
     /// Product name for the install license / DEVICE PASS.
-    static let licenseName = "Lore ID"
-    /// Public code prefix — `IL-XXXXXX-XX` (legacy `DB-…` / `MS-…` / `AS-…` / `UnL-…` still accepted).
-    static let licenseCodePrefix = "IL"
-    /// Exact public code shape length including dashes (`IL-EGXLBK-00` → 12).
+    static let licenseName = "FairiD"
+    /// Public code prefix — `Fd-XXXXXX-XX` (legacy `IL-…` / `DB-…` / `MS-…` / `AS-…` / `UnL-…` still accepted).
+    static let licenseCodePrefix = "Fd"
+    /// Exact public code shape length including dashes (`Fd-EGXLBK-00` → 12).
     static let licenseCodeLength = 12
-    static let adminName = "Lore Admin"
+    static let adminName = "FairDump Admin"
     /// Device install id label shown in Settings support footer.
-    static let deviceIdLabel = "IL"
+    static let deviceIdLabel = "Fd"
 
     /// Seal key material — rotating this invalidates new DEVICE PASS seals.
     static let sealMaterial = Data("fairdump.com/FairDump-seal/v1".utf8)
@@ -57,10 +57,12 @@ enum AirShareBrand {
         request.setValue(code, forHTTPHeaderField: "X-UnL-Code") // legacy alias for older installs
         request.setValue(code, forHTTPHeaderField: "X-Lore-Code")
         request.setValue(code, forHTTPHeaderField: "X-IL-Code")
+        request.setValue(code, forHTTPHeaderField: "X-Fd-Code")
     }
 
-    /// Attach loreID (+ legacy DBID / MDID) device-identity headers.
+    /// Attach FairiD (+ legacy loreID / DBID / MDID) device-identity headers.
     static func applyDeviceIdHeaders(to request: inout URLRequest, code: String) {
+        request.setValue(code, forHTTPHeaderField: "X-FairiD")
         request.setValue(code, forHTTPHeaderField: "X-loreID")
         request.setValue(code, forHTTPHeaderField: "X-DBID") // legacy alias
         request.setValue(code, forHTTPHeaderField: "X-MDID") // legacy alias
