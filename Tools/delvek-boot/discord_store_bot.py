@@ -138,7 +138,11 @@ def _publish_temp_download_locally(path: Path) -> str:
     filename = source.name.replace('"', "") or "app.ipa"
     folder = Path(os.environ.get("IPALORE_TEMP_DOWNLOADS") or "/var/lib/ipalore/temp-downloads") / token
     folder.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, folder / filename)
+    dest = folder / filename
+    try:
+        os.link(source, dest)
+    except OSError:
+        shutil.copyfile(source, dest)
     expires = time.time() + 300
     (folder / "meta.json").write_text(
         json.dumps({"filename": filename, "expires": expires}) + "\n",
@@ -146,8 +150,9 @@ def _publish_temp_download_locally(path: Path) -> str:
     )
     try:
         shutil.chown(folder, user="www-data", group="www-data")
-        shutil.chown(folder / filename, user="www-data", group="www-data")
         shutil.chown(folder / "meta.json", user="www-data", group="www-data")
+        if dest.stat().st_uid != source.stat().st_uid:
+            shutil.chown(dest, user="www-data", group="www-data")
     except (LookupError, OSError, PermissionError):
         pass
     quoted = urllib.parse.quote(filename)
@@ -179,6 +184,10 @@ def _publish_temp_download_api(path: Path) -> str:
 
 
 def publish_temp_download(path: Path) -> str:
+    try:
+        return _publish_temp_download_locally(path)
+    except Exception as local_error:
+        print(f"temp download local publish failed for {path}: {local_error}", flush=True)
     last_error: Exception | None = None
     for attempt in range(3):
         try:
@@ -187,12 +196,7 @@ def publish_temp_download(path: Path) -> str:
             last_error = exc
             print(f"temp download api failed ({attempt + 1}/3) for {path}: {exc}", flush=True)
             time.sleep(0.4)
-    try:
-        url = _publish_temp_download_locally(path)
-    except Exception as exc:
-        raise RuntimeError(f"Temporary download failed: {last_error}; local publish failed: {exc}") from exc
-    print(f"temp download hosted locally for {path.name}", flush=True)
-    return url
+    raise RuntimeError(f"Temporary download failed: {last_error}")
 
 
 def _copied_ipa(message_id: int) -> Path | None:

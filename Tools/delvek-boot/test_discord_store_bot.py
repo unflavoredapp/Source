@@ -173,7 +173,7 @@ class DiscordStoreBotTest(unittest.TestCase):
         self.assertIn("https://fairdump.com/t/abc/Spotify.ipa", (api.last_post or {}).get("content") or "")
         self.assertIn("expires in 5 minutes", (api.last_post or {}).get("content") or "")
 
-    def test_temp_download_retries_then_hosts_locally(self) -> None:
+    def test_temp_download_hosts_locally_without_the_api(self) -> None:
         import tempfile
         from unittest import mock
 
