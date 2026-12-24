@@ -84,6 +84,10 @@ class TweakAppTest(unittest.TestCase):
         self.assertIn('aria-label=\\"Need a Patch?\\"', script)
         self.assertIn("<span>Tweak it</span>", script)
         self.assertIn("<span>Need a Patch?</span>", script)
+        self.assertIn('src=\\"/verify-icon.png\\"', script)
+        self.assertIn('aria-label=\\"App Verification\\"', script)
+        self.assertIn('class=\\"verify-check\\"', script)
+        self.assertNotIn(">App Verification</a>", script)
         css = Path(__file__).with_name("store.css").read_text(encoding="utf-8")
         mobile = css.split("@media (max-width: 759px)", 2)[-1]
         self.assertIn("flex-wrap: nowrap", mobile)
