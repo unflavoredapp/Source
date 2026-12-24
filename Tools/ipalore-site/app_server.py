@@ -5348,6 +5348,100 @@ def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
     }
 
 
+PATCH_HELP_DIR = Path(os.environ.get("IPALORE_PATCH_HELP") or "/var/lib/ipalore-store-bot/patch-help")
+PATCH_LOCK = threading.Lock()
+PATCH_FIXED = "iCloud, app groups, Siri, and VPN"
+
+
+def _patch_dylib() -> Path | None:
+    meta_path = PATCH_HELP_DIR / "current.json"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    stored = str((meta or {}).get("storedName") or "").strip()
+    if not stored or "/" in stored or stored in (".", ".."):
+        return None
+    path = PATCH_HELP_DIR / stored
+    return path if path.is_file() else None
+
+
+def _ipa_path_for_file(file_url: str) -> Path | None:
+    raw = str(file_url or "").strip()
+    if raw.startswith("/files/"):
+        name = urllib.parse.unquote(raw[len("/files/"):])
+        if not name or "/" in name or name in (".", ".."):
+            return None
+        path = FILES_DIR / name
+        return path if path.is_file() else None
+    job_id = _download_job_id(raw)
+    if job_id:
+        path = ARTIFACTS_DIR / f"{job_id}.ipa"
+        return path if path.is_file() else None
+    return None
+
+
+def _load_ipa_inject():
+    bot_lib = Path(os.environ.get("IPALORE_STORE_BOT") or "/opt/ipalore/store-bot")
+    local_lib = Path(__file__).resolve().parents[1] / "delvek-boot"
+    for folder in (bot_lib, local_lib):
+        if str(folder) not in sys.path and folder.is_dir():
+            sys.path.insert(0, str(folder))
+    from delvek_boot import ipa_inject
+    return ipa_inject
+
+
+def patch_app_version(app_id: str, version: str, platform: str = "iphone") -> tuple:
+    app = _library_row(app_id)
+    if not app:
+        return 404, {"error": "That IPA is not in the library."}
+    version = str(version or "").strip()
+    if not version:
+        return 400, {"error": "Pick a version first."}
+    status, payload = app_versions_payload(app_id, None, platform)
+    if status != 200:
+        return status, payload
+    row = None
+    for item in payload.get("versions") or []:
+        if str(item.get("versionString") or "") == version or str(item.get("versionId") or "") == version:
+            row = item
+            break
+    if not row or not row.get("file"):
+        return 409, {"error": "That version is not decrypted yet."}
+    source = _ipa_path_for_file(str(row.get("file") or ""))
+    if source is None:
+        return 404, {"error": "The decrypted IPA file is missing."}
+    dylib = _patch_dylib()
+    if dylib is None:
+        return 503, {"error": "No patch file is available yet."}
+    title = str(app.get("title") or "App").strip() or "App"
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{title}_v{row.get('versionString') or version}").strip("_") or "app"
+    dest_name = f"{safe}-patched.ipa"
+    dest = FILES_DIR / dest_name
+    stamp = f"{source.stat().st_mtime_ns}:{dylib.stat().st_mtime_ns}:{source.stat().st_size}"
+    stamp_path = dest.with_suffix(".stamp")
+    with PATCH_LOCK:
+        fresh = dest.is_file() and stamp_path.is_file() and stamp_path.read_text(encoding="utf-8").strip() == stamp
+        if not fresh:
+            try:
+                _load_ipa_inject().inject_ipa(source, dylib, dest)
+            except Exception as exc:  # noqa: BLE001 — return the inject error to the page
+                return 500, {"error": f"Could not put the patch into this IPA: {exc}"}
+            stamp_path.write_text(stamp + "\n", encoding="utf-8")
+    icon = str(row.get("icon") or app.get("icon") or "")
+    return 200, {
+        "ok": True,
+        "title": title,
+        "version": str(row.get("versionString") or version),
+        "bundleId": str(app.get("bundleId") or ""),
+        "icon": icon,
+        "fixed": PATCH_FIXED,
+        "thanks": "Thanks mrzefv",
+        "file": f"/files/{urllib.parse.quote(dest_name)}",
+        "size": dest.stat().st_size if dest.is_file() else 0,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         return
@@ -5566,6 +5660,14 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json() or {}
             status, payload, cookie = login_with_password(body.get("loginId"), body.get("password"))
             return self._json(status, payload, cookie)
+        if path in ("/api/app/patch",):
+            body = self._read_json() or {}
+            status, payload = patch_app_version(
+                str(body.get("id") or ""),
+                str(body.get("version") or ""),
+                str(body.get("platform") or "iphone"),
+            )
+            return self._json(status, payload)
         if path in ("/api/guest/app-version", "/api/guest/request"):
             guest_id, guest_cookie = guest_id_from(self)
             body = self._read_json() or {}
