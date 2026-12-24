@@ -3561,7 +3561,7 @@ function appendHistoryMessages(job, now, messages, opts = {}) {
     });
     added += 1;
   }
-  if (job.history.length > 500) job.history = job.history.slice(-500);
+  if (job.history.length > 8000) job.history = job.history.slice(-8000);
   return added;
 }
 

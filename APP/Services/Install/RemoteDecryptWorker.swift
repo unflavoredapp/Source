@@ -121,6 +121,8 @@ final class RemoteDecryptWorker: ObservableObject {
     private var pendingProgressPercent: Int?
     private var pendingLogLines: [String] = []
     private var progressFlushTask: Task<Void, Never>?
+    /// Upload log lines in batches. Dropping the head of the queue hid slice page results.
+    private let logFlushChunk = 200
 
     private init() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -470,10 +472,7 @@ final class RemoteDecryptWorker: ObservableObject {
 
     private func enqueueLogs(jobId: String, lines: [String]) {
         pendingLogLines.append(contentsOf: lines)
-        if pendingLogLines.count > 80 {
-            pendingLogLines = Array(pendingLogLines.suffix(80))
-        }
-        scheduleProgressFlush(jobId: jobId, force: false)
+        scheduleProgressFlush(jobId: jobId, force: pendingLogLines.count >= logFlushChunk)
     }
 
     private func scheduleProgressFlush(jobId: String, force: Bool) {
@@ -498,10 +497,10 @@ final class RemoteDecryptWorker: ObservableObject {
         progressFlushTask = nil
         let message = pendingProgressMessage
         let percent = pendingProgressPercent
-        let logs = pendingLogLines
+        let logs = Array(pendingLogLines.prefix(logFlushChunk))
         pendingProgressMessage = nil
         pendingProgressPercent = nil
-        pendingLogLines = []
+        pendingLogLines.removeFirst(logs.count)
         guard message != nil || !logs.isEmpty else { return }
         lastProgressFlushAt = Date()
         var meta: [String: Any] = [:]
@@ -520,6 +519,9 @@ final class RemoteDecryptWorker: ObservableObject {
             checkpoint: checkpoint,
             meta: meta.isEmpty ? nil : meta
         )
+        if !pendingLogLines.isEmpty {
+            scheduleProgressFlush(jobId: jobId, force: true)
+        }
     }
 
     /// Admin cancel: drop a waiting job, or stop the in-flight one at the next checkpoint.
@@ -761,7 +763,7 @@ final class RemoteDecryptWorker: ObservableObject {
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                             .filter { !$0.isEmpty }
                         guard !trimmed.isEmpty else { return }
-                        self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
+                        self.enqueueLogs(jobId: jobId, lines: trimmed)
                     }
                 )
             } else if wantsAppStoreCtl {
@@ -842,7 +844,7 @@ final class RemoteDecryptWorker: ObservableObject {
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                             .filter { !$0.isEmpty }
                         guard !trimmed.isEmpty else { return }
-                        self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
+                        self.enqueueLogs(jobId: jobId, lines: trimmed)
                     }
                 )
                 output = decrypted
@@ -868,7 +870,7 @@ final class RemoteDecryptWorker: ObservableObject {
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                             .filter { !$0.isEmpty }
                         guard !trimmed.isEmpty else { return }
-                        self.enqueueLogs(jobId: jobId, lines: Array(trimmed.suffix(80)))
+                        self.enqueueLogs(jobId: jobId, lines: trimmed)
                     }
                 )
                 output = result.url
