@@ -575,10 +575,20 @@ button, input { font: inherit; }
     padding-top: 8px;
     padding-bottom: 6px;
   }
-  .who { flex: 1 1 auto; }
+  .who { flex: 1 1 0; min-width: 0; }
   .banner-side {
     width: auto;
-    margin: 0;
+    margin: 0 0 0 auto;
+    flex: 0 0 auto;
+  }
+  .banner-side-row,
+  .banner-side .device-icons,
+  .patch-actions {
+    justify-content: flex-end;
+  }
+  .banner-side .device-os,
+  .banner-side .device-line {
+    text-align: right;
   }
   .who h1 {
     font-size: 18px;

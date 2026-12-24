@@ -84,6 +84,11 @@ class TweakAppTest(unittest.TestCase):
         self.assertIn('aria-label=\\"Need a Patch?\\"', script)
         self.assertIn("<span>Tweak it</span>", script)
         self.assertIn("<span>Need a Patch?</span>", script)
+        css = Path(__file__).with_name("store.css").read_text(encoding="utf-8")
+        mobile = css.split("@media (max-width: 759px)", 2)[-1]
+        self.assertIn("flex-wrap: nowrap", mobile)
+        self.assertIn("justify-content: flex-end", mobile)
+        self.assertNotIn("justify-content: flex-start", mobile.split(".who h1", 1)[0])
         self.assertIn("/api/app/tweak", script)
         self.assertIn("Choose a repo set", script)
         self.assertIn("Download tweaked IPA", script)
