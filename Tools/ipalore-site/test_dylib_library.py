@@ -53,7 +53,8 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn('value="dylibs.json"', script)
         self.assertIn('id="file"', script)
         self.assertIn('type="file"', script)
-        self.assertIn("src.origin !== location.origin", script)
+        self.assertIn("/api/dylibs/import", script)
+        self.assertIn("Use an https JSON URL", script)
         self.assertIn("url.pathname.toLowerCase().endsWith('.dylib')", script)
         self.assertIn("show(data, location.href, false);", script)
         self.assertIn("loadUrl();", script)
@@ -85,6 +86,15 @@ class DylibLibraryHTTPTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as raised:
             urllib.request.urlopen(self.base + "/dylibs/../FairDumpPatch%202.dylib")
         self.assertEqual(raised.exception.code, 404)
+        req = urllib.request.Request(
+            self.base + "/api/dylibs/import",
+            data=b'{"url":"http://example.com/dylibs.json"}',
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as blocked:
+            urllib.request.urlopen(req)
+        self.assertEqual(blocked.exception.code, 400)
 
 
 if __name__ == "__main__":

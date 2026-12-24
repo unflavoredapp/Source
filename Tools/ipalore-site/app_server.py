@@ -4988,6 +4988,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def import_dylib_json(url: str) -> dict:
+    """Load a public https JSON file for the dylib library."""
+    final_url, data = fetch_repo_json(url)
+    return {"url": final_url, "data": data}
+
+
 def fetch_repo_json(url: str) -> tuple[str, object]:
     """Fetch a public https repo.json. Returns (final_url, parsed JSON)."""
     current = _public_https_url(url)
@@ -5801,6 +5807,18 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json() or {}
             status, payload, cookie = login_with_password(body.get("loginId"), body.get("password"))
             return self._json(status, payload, cookie)
+        if path in ("/api/dylibs/import",):
+            body = self._read_json() or {}
+            url = str(body.get("url") or "").strip()
+            if not url:
+                return self._json(400, {"error": "Enter a JSON URL."})
+            try:
+                payload = import_dylib_json(url)
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            except Exception:
+                return self._json(502, {"error": "Could not load that JSON URL."})
+            return self._json(200, payload)
         if path in ("/api/app/patch",):
             body = self._read_json() or {}
             status, payload = patch_app_version(
