@@ -141,7 +141,7 @@ final class UpdateChecker: ObservableObject {
     @Published private(set) var manifest: UpdateManifest?
     @Published private(set) var lastCheckedAt: Date?
 
-    /// Primary update feed — ipaLore license API on ipalore.com.
+    /// Primary update feed — FairDump license API on fairdump.com.
     private let updatesFeed = AirShareBrand.updatesURL
     private let lastCheckKey = "APP.update.lastCheckAt"
 

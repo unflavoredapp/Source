@@ -1,12 +1,12 @@
 #!/bin/sh
 # DELvEK boot for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
-#   curl -fsSL https://ipalore.com/boot/install.sh | sh
+#   curl -fsSL https://fairdump.com/boot/install.sh | sh
 #
 # One-time bootstrap only. After install, update in place with:
 #   delvek --update
 # (Sources → [u] Update, or delvek --force-update to reinstall.)
 #
-# Hosted on ipalore.com (mirrored on delvek.bot / airshare.lol / GitHub). Advanced
+# Hosted on fairdump.com (mirrored on delvek.bot / airshare.lol / GitHub). Advanced
 # installer: SHA-256 checks the zip, Python *imports* the package from it,
 # and places the build under Documents/Delvek:
 #
@@ -22,8 +22,8 @@ SHA256=f3266c3a73995d80a446fab740e457c6819f6d3b361663252c212ecccabaf031
 VERSION=0.3.47
 BRANCH="${DELVEK_BOOT_BRANCH:-cursor/boot-sap-session-bridge-5882}"
 # Full zip URLs — site first, then VPS, then GitHub / jsDelivr.
-ZIPS="${DELVEK_BOOT_ZIPS:-https://ipalore.com/boot/delvek-boot.zip https://delvek.bot/boot/delvek-boot.zip https://delvek.net/boot/delvek-boot.zip https://airshare.lol/boot/delvek-boot.zip https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/bin/delvek-boot.zip https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip}"
-INSTALL_HINT="https://ipalore.com/boot/install.sh"
+ZIPS="${DELVEK_BOOT_ZIPS:-https://fairdump.com/boot/delvek-boot.zip https://ipalore.com/boot/delvek-boot.zip https://delvek.bot/boot/delvek-boot.zip https://delvek.net/boot/delvek-boot.zip https://airshare.lol/boot/delvek-boot.zip https://raw.githubusercontent.com/unflavoredapp/Source/$BRANCH/bin/delvek-boot.zip https://cdn.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip https://fastly.jsdelivr.net/gh/unflavoredapp/Source@$BRANCH/bin/delvek-boot.zip}"
+INSTALL_HINT="https://fairdump.com/boot/install.sh"
 
 DOCS="$HOME/Documents"
 ROOT="$DOCS/Delvek"
@@ -98,7 +98,7 @@ if [ "$ok" = 1 ]; then
     echo "Later updates:  delvek --update"
     echo ""
     echo "Home: Documents/Delvek  ·  commands: Documents/bin"
-    echo "Hosted at: https://ipalore.com/boot/"
+    echo "Hosted at: https://fairdump.com/boot/"
     echo "Flow: sources → apps → metadata → Install / Decrypt"
     echo "DB Identity: Documents/Delvek/config.json"
     echo ""

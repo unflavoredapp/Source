@@ -340,7 +340,7 @@ class Outgoing:
 
 
 def brand_tag() -> str:
-    # Override per deploy: STORE_BOT_BRAND=iFetch_Bot on the ipaLore VPS copy;
+    # Override per deploy: STORE_BOT_BRAND=FairDumpBot on the FairDump VPS copy;
     # existing XIPAgent hosts keep STORE_BOT_BRAND=XIPAgent (or this default).
     return (os.environ.get("STORE_BOT_BRAND") or "XIPAgent").strip() or "XIPAgent"
 
@@ -409,7 +409,8 @@ def platform_from_text(text: str) -> str:
 
 def strip_bot_mention(text: str) -> str:
     raw = str(text or "").strip()
-    if raw.lower().startswith("@ifetch_bot"):
+    lowered = raw.lower()
+    if lowered.startswith("@fairdumpbot") or lowered.startswith("@ifetch_bot"):
         return raw.split(None, 1)[1].strip() if " " in raw else ""
     return raw
 
@@ -804,11 +805,11 @@ def patch_help_url(message_id: int = 0) -> str:
     if raw.lower() in ("0", "off", "false", "none"):
         return ""
     bare = raw.rstrip("/")
-    if not raw or bare in ("https://t.me/iFetch_Bot", "http://t.me/iFetch_Bot"):
+    if not raw or bare in ("https://t.me/FairDumpBot", "http://t.me/FairDumpBot"):
         mid = int(message_id or 0)
         if mid > 0:
-            return f"https://t.me/iFetch_Bot?start=ph_{mid}"
-        return "https://t.me/iFetch_Bot?start=patchhelp"
+            return f"https://t.me/FairDumpBot?start=ph_{mid}"
+        return "https://t.me/FairDumpBot?start=patchhelp"
     return raw
 
 
@@ -827,7 +828,7 @@ def result_card_keyboard(
         else:
             row.append({"text": "✨ Patch Help", "url": patch, "style": "primary"})
     token = "".join(ch for ch in str(log_id or "") if ch.isalnum())[:24] or "none"
-    diagnostics = f"https://ipalore.com/diagnostics?log={token}" if token != "none" else ""
+    diagnostics = f"https://fairdump.com/diagnostics?log={token}" if token != "none" else ""
     if diagnostics:
         if premium:
             row.append(tg_status.premium_button("Logs", emoji="note", style="success", url=diagnostics))
@@ -1935,7 +1936,7 @@ class StoreBot:
         lang = self._lang_for(chat)
         language = "中文" if lang == "zh" else "English"
         usa = "兼容 USA" if lang == "zh" else "Compatible with USA"
-        brand = (os.environ.get("STORE_BOT_BRAND") or "iFetch_Bot").lstrip("@").replace("_", " ")
+        brand = (os.environ.get("STORE_BOT_BRAND") or "FairDumpBot").lstrip("@").replace("_", " ")
         lines = [
             f"{tg_status.custom_emoji('spark')} {brand}",
             "",
@@ -2128,8 +2129,8 @@ class StoreBot:
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@", 1)[0].lower()
         if cmd == "/start":
-            # Deep-link from ipaLore Settings: t.me/iFetch_Bot?start=IL_XXXXXX_XX
-            # Website Login: t.me/iFetch_Bot?start=login_<code>
+            # Deep-link from FairDump Settings: t.me/FairDumpBot?start=IL_XXXXXX_XX
+            # Website Login: t.me/FairDumpBot?start=login_<code>
             payload = arg.strip()
             if not self._member_ok(chat, user_id=who):
                 self._emit_welcome(chat, for_start=True)
@@ -2232,14 +2233,14 @@ class StoreBot:
                     self.emit(Outgoing(
                         chat,
                         f"Linked loreID: <code>{linked}</code>\n"
-                        "Usage: /linklore IL-XXXXXX-XX — or open the deep link from ipaLore Settings.",
+                        "Usage: /linklore IL-XXXXXX-XX — or open the deep link from FairDump Settings.",
                         parse_mode="HTML",
                     ))
                 else:
                     self.emit(Outgoing(
                         chat,
                         "No loreID linked yet.\n"
-                        "Usage: /linklore IL-XXXXXX-XX — or tap Open bot in ipaLore › Website decrypt.",
+                        "Usage: /linklore IL-XXXXXX-XX — or tap Open bot in FairDump › Website decrypt.",
                     ))
                 return
             self._link_lore_from_payload(chat, payload)
@@ -3083,12 +3084,12 @@ class StoreBot:
             who = ("@" + msg.username) if msg.username else (msg.first_name or "there")
             self.emit(Outgoing(
                 msg.chat_id,
-                f"Signed in to ipaLore as {who}.\nReturn to the website — this page will finish login.",
+                f"Signed in to FairDump as {who}.\nReturn to the website — this page will finish login.",
             ))
             return
         self.emit(Outgoing(
             msg.chat_id,
-            "That login link expired. Open Login on ipalore.com and try again.",
+            "That login link expired. Open Login on fairdump.com and try again.",
         ))
 
     def _link_lore_from_payload(self, chat: int, payload: str) -> None:
@@ -3098,18 +3099,18 @@ class StoreBot:
             self.emit(Outgoing(
                 chat,
                 "Could not parse loreID. Use IL-XXXXXX-XX "
-                "(or the deep link from ipaLore › Website decrypt).",
+                "(or the deep link from FairDump › Website decrypt).",
             ))
             return
         note = (
             f"Linked loreID <code>{code}</code> to this chat.\n"
             "Store downloads will FairPlay-decrypt on that phone when the "
-            "Website decrypt worker is armed in ipaLore."
+            "Website decrypt worker is armed in FairDump."
         )
         if not phone_decrypt.api_accepts_code(code):
             note += (
                 "\n\n⚠ Decrypt API did not accept this loreID yet — "
-                "open ipaLore once so it can check in, then /worker."
+                "open FairDump once so it can check in, then /worker."
             )
         self.emit(Outgoing(chat, note, parse_mode="HTML"))
 
@@ -4226,7 +4227,7 @@ class StoreBot:
                     if mode == "phone" or waiting_pull or linked:
                         status.fail(
                             "Phone FairPlay did not finish. "
-                            "Open ipaLore, arm Website decrypt worker, keep Wi‑Fi on, then retry.\n"
+                            "Open FairDump, arm Website decrypt worker, keep Wi‑Fi on, then retry.\n"
                             f"{err}"
                         )
                         self._note_download(

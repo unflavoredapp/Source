@@ -1,18 +1,18 @@
 {
   "name": "ipalore-anisette",
   "protocol": "anisette-v3",
-  "base": "https://ipalore.com/anisette",
+  "base": "https://fairdump.com/anisette",
   "servers": [
-    "https://ipalore.com/anisette",
+    "https://fairdump.com/anisette",
     "https://delvek.bot/anisette",
     "https://airshare.lol/anisette",
     "https://delvek.net/anisette"
   ],
   "gateways": [
-    "https://ipalore.com/anisette",
+    "https://fairdump.com/anisette",
     "https://delvek.bot/anisette",
     "https://airshare.lol/anisette",
     "https://delvek.net/anisette"
   ],
-  "note": "ipaLore VPS Mac-ADI failover gateway for FairPlayedWork."
+  "note": "FairDump VPS Mac-ADI failover gateway for FairPlayedWork."
 }

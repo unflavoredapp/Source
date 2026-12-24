@@ -3,7 +3,7 @@ import Network
 import UIKit
 import UserNotifications
 
-/// Polls ipalore.com for website-queued decrypt jobs, then either:
+/// Polls fairdump.com for website-queued decrypt jobs, then either:
 /// - FairPlay-decrypts a VPS-staged encrypted IPA, or
 /// - runs AppStoreCTL install+export on jailbreak (`decryptVia=appstorectl`),
 /// then lets the VPS Library-pull the IPA (same handoff as Signing).
@@ -70,7 +70,7 @@ final class RemoteDecryptWorker: ObservableObject {
         static var telegramBotURL: String {
             get {
                 let raw = (UserDefaults.standard.string(forKey: telegramBotURLKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return raw.isEmpty ? "https://t.me/iFetch_Bot" : raw
+                return raw.isEmpty ? "https://t.me/FairDumpBot" : raw
             }
             set {
                 let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -94,7 +94,7 @@ final class RemoteDecryptWorker: ObservableObject {
 
     @Published private(set) var isBusy = false
     @Published private(set) var isArmed = false
-    /// True only after ipalore.com ACKs a worker heartbeat (local “armed” alone is not enough).
+    /// True only after fairdump.com ACKs a worker heartbeat (local “armed” alone is not enough).
     @Published private(set) var isSynced = false
     @Published private(set) var lastStatus: String?
     /// Job the VPS asked this phone to stop. Cleared when the worker goes idle.
@@ -103,7 +103,7 @@ final class RemoteDecryptWorker: ObservableObject {
     private var timer: Timer?
     /// Fallback poll — SSE wake is primary; this covers dropped streams.
     private let pollInterval: TimeInterval = 4
-    /// Capacity heartbeat so ipalore.com /admin can see this phone online.
+    /// Capacity heartbeat so fairdump.com /admin can see this phone online.
     private var heartbeatTimer: Timer?
     private let heartbeatInterval: TimeInterval = 15
     private var activeObserver: NSObjectProtocol?
@@ -874,7 +874,7 @@ final class RemoteDecryptWorker: ObservableObject {
                 output = result.url
                 timings = result.timings
             }
-            // Public website name: {App}{version}[iFetch_Bot].ipa (not the phone’s -decrypted.ipa path).
+            // Public website name: {App}{version}[FairDumpBot].ipa (not the phone’s -decrypted.ipa path).
             let displayIpa: String = {
                 let app = title.replacingOccurrences(
                     of: #"[^\w.\-]+"#,
@@ -886,7 +886,7 @@ final class RemoteDecryptWorker: ObservableObject {
                     with: "",
                     options: .regularExpression
                 )
-                return "\(app)\(ver)[iFetch_Bot].ipa"
+                return "\(app)\(ver)[FairDumpBot].ipa"
             }()
 
             // Flush any coalesced progress before switching to upload.

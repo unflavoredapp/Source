@@ -116,7 +116,7 @@ function waitReady() {
     const ping = await req('POST', '/admin/actions', {
       code: CODE,
       type: 'ping',
-      title: 'ipaLore ping',
+      title: 'FairDump ping',
       body: 'check in'
     }, true);
     if (ping.status !== 200 || !ping.json?.action?.id) {

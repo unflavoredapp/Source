@@ -3,7 +3,7 @@ import Foundation
 import MultipeerConnectivity
 import UIKit
 
-/// Bidirectional same-Wi‑Fi IPA transfer between two ipaLore phones.
+/// Bidirectional same-Wi‑Fi IPA transfer between two FairDump phones.
 /// Large packages use Multipeer resource APIs (streamed + progress); tiny
 /// payloads can still use the legacy IPA1 data frame as a fallback.
 @MainActor

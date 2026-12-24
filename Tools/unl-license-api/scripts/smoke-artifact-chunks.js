@@ -161,7 +161,7 @@ function postSparse(jobId, fileName, offset, fileSize, slice) {
       }
     }
     const dl = await req('GET', `/v1/web/decrypt/${JOB}/download`, {
-      headers: { Host: 'ipalore.com', Accept: 'application/octet-stream' }
+      headers: { Host: 'fairdump.com', Accept: 'application/octet-stream' }
     });
     if (dl.status !== 200) throw new Error('download failed ' + dl.status);
     if (dl.buf.length < 64) throw new Error(`download too small ${dl.buf.length}`);
@@ -172,8 +172,8 @@ function postSparse(jobId, fileName, offset, fileSize, slice) {
     if (!/\.ipa"/i.test(cdisp) || /\.ipa\.json/i.test(cdisp)) {
       throw new Error('download Content-Disposition must end with .ipa: ' + cdisp);
     }
-    if (!/app1\.0\[iFetch_Bot\]\.ipa/i.test(cdisp) || /decrypted/i.test(cdisp) || /uN|ipaLore/i.test(cdisp)) {
-      throw new Error('download name must be {app}{ver}[iFetch_Bot].ipa: ' + cdisp);
+    if (!/app1\.0\[FairDumpBot\]\.ipa/i.test(cdisp) || /decrypted/i.test(cdisp) || /uN|(?:^|[^A-Za-z])FairDump(?:[^A-Za-z]|$)/i.test(cdisp)) {
+      throw new Error('download name must be {app}{ver}[FairDumpBot].ipa: ' + cdisp);
     }
     const stamped = path.join(DATA, 'smoke-download.ipa');
     fs.writeFileSync(stamped, dl.buf);

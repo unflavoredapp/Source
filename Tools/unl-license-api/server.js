@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * ipaLore license + FairPlay worker API (ipalore.com)
+ * FairDump license + FairPlay worker API (fairdump.com)
  *
  * Tracks IL- loreIDs (legacy DB-/AS-/UnL- still accepted), phone worker
  * heartbeats, decrypt jobs, updates, mail, and admin census. Delvek /
@@ -32,8 +32,8 @@ const MAX_ARTIFACT_BYTES = Math.max(
   64 * 1024 * 1024,
   Number(process.env.UNL_MAX_ARTIFACT_BYTES || 1800 * 1024 * 1024) || (1800 * 1024 * 1024)
 );
-const BOOT_PUBLIC_BASE = String(process.env.UNL_BOOT_PUBLIC_BASE || process.env.UNL_PUBLIC_BASE || 'https://ipalore.com').replace(/\/$/, '');
-const API_NAME = String(process.env.UNL_API_NAME || 'ipaLore API').trim() || 'ipaLore API';
+const BOOT_PUBLIC_BASE = String(process.env.UNL_BOOT_PUBLIC_BASE || process.env.UNL_PUBLIC_BASE || 'https://fairdump.com').replace(/\/$/, '');
+const API_NAME = String(process.env.UNL_API_NAME || 'FairDump API').trim() || 'FairDump API';
 const DB_PATH = path.join(DATA_DIR, 'licenses.json');
 const UPDATES_PATH = path.join(DATA_DIR, 'updates.json');
 const AIRGUIDE_PATH = path.join(__dirname, 'public', 'airguide.json');
@@ -129,15 +129,15 @@ function loadXipStats() {
 
 function defaultUpdates() {
   const version = process.env.UNL_APP_VERSION || '1.0.0';
-  const publicBase = String(process.env.UNL_PUBLIC_BASE || 'https://ipalore.com').replace(/\/$/, '');
+  const publicBase = String(process.env.UNL_PUBLIC_BASE || 'https://fairdump.com').replace(/\/$/, '');
   return {
     version,
     build: process.env.UNL_APP_BUILD || null,
-    name: process.env.UNL_APP_NAME || 'ipaLore',
-    bundle_id: process.env.UNL_APP_BUNDLE_ID || 'com.ipaLore.app',
+    name: process.env.UNL_APP_NAME || 'FairDump',
+    bundle_id: process.env.UNL_APP_BUNDLE_ID || 'com.fairdump.app',
     icon: process.env.UNL_APP_ICON_URL || `${publicBase}/icon.png`,
-    notes: process.env.UNL_APP_NOTES || 'Latest ipaLore build.',
-    changelog: process.env.UNL_APP_CHANGELOG || process.env.UNL_APP_NOTES || 'Latest ipaLore build.',
+    notes: process.env.UNL_APP_NOTES || 'Latest FairDump build.',
+    changelog: process.env.UNL_APP_CHANGELOG || process.env.UNL_APP_NOTES || 'Latest FairDump build.',
     html_url: `${publicBase}/updates`,
     url: `${publicBase}/updates`,
     ipa: process.env.UNL_IPA_URL || null,
@@ -269,7 +269,7 @@ function normalizeCode(code) {
 }
 
 function isLicenseCode(code) {
-  // IL-XXXXXX-XX (ipaLore) · DB-XXXXXX-XX · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX (legacy)
+  // IL-XXXXXX-XX (FairDump) · DB-XXXXXX-XX · AS-XXXXX-XXX-XX · UnL-XXXXX-XXX-XX (legacy)
   const c = String(code || '');
   if (/^(IL|DB)-[0-9A-Z]{6}-[0-9A-Z]{2}$/i.test(c)) return true;
   return /^(AS|UNL)-[0-9A-F]{5}-[0-9A-F]{3}-[0-9A-F]{2}$/i.test(c);
@@ -1317,7 +1317,7 @@ app.get('/health', (_req, res) => {
     ok: true,
     name: API_NAME,
     service: 'ipalore-license-api',
-    brand: 'ipaLore',
+    brand: 'FairDump',
     installs: Object.keys(db.installs || {}).length,
     licenses: Object.keys(db.licenses || {}).length,
     appleIds: Object.keys(db.appleIds || {}).length
@@ -2483,7 +2483,7 @@ app.delete(['/v1/certificates/:id', '/certificates/:id'], (req, res) => {
   });
 });
 
-// Optional web decrypt UI (ipaLore-branded). Marketing landings for other
+// Optional web decrypt UI (FairDump-branded). Marketing landings for other
 // products are not served — the public site is static at /var/www/ipalore.
 const ipaloreDecrypt = require('./public/www/decrypt');
 const WWW_DIR = path.join(__dirname, 'public', 'www');
@@ -2510,15 +2510,15 @@ app.use((req, _res, next) => {
 const ipaloreHome = require('./public/www/home');
 app.get(['/', '/index', '/index.html'], (_req, res) => {
   res.type('html').send(ipaloreHome.render({
-    botHandle: process.env.UNL_TELEGRAM_BOT || 'iFetch_Bot'
+    botHandle: process.env.UNL_TELEGRAM_BOT || 'FairDumpBot'
   }));
 });
 app.get(['/v1', '/v1/'], (_req, res) => {
   res.json({
     ok: true,
     name: API_NAME,
-    brand: 'ipaLore',
-    domain: 'ipalore.com',
+    brand: 'FairDump',
+    domain: 'fairdump.com',
     lorePrefix: 'IL',
     health: '/health',
     worker: '/v1/worker',
@@ -2557,7 +2557,7 @@ app.get(['/panel', '/panel/', '/panel/index.html'], (_req, res) => {
 });
 
 // Optional boot assets (legacy a-Shell installer tree). Not linked from the
-// ipaLore marketing site; kept for local tooling / mirrors.
+// FairDump marketing site; kept for local tooling / mirrors.
 const BOOT_PUBLIC_DIR = path.join(__dirname, 'public', 'boot');
 app.use(
   '/boot',

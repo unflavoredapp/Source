@@ -1481,7 +1481,7 @@ enum UnLAPIClient {
         return Int(bytes / 1_048_576)
     }
 
-    /// Keep the website decrypt worker visible to ipalore.com capacity APIs.
+    /// Keep the website decrypt worker visible to fairdump.com capacity APIs.
     @discardableResult
     static func workerHeartbeat(
         code: String,

@@ -39,14 +39,14 @@ struct SettingsAboutView: View {
             Credit(
                 id: "mrzefv",
                 title: "MRZefv",
-                detail: "Built ipaLore. Sign anything, keep it local.",
+                detail: "Built FairDump. Sign anything, keep it local.",
                 assetImage: "AppLogo",
                 systemImage: nil,
                 url: AirShareBrand.siteURL
             ),
             Credit(
                 id: "ipalore",
-                title: "ipaLore.com",
+                title: "FairDump.com",
                 detail: "Official site. IPA lore, repos, and decrypted builds.",
                 assetImage: "AppLogo",
                 systemImage: nil,
@@ -59,7 +59,7 @@ struct SettingsAboutView: View {
         [
             Sponsor(id: "mykall", name: "MYKALL", color: Color(red: 0.35, green: 0.95, blue: 0.45), url: nil),
             Sponsor(id: "jimedude", name: "JIMEDUDE.", color: Color(red: 0.45, green: 0.78, blue: 1.0), url: nil),
-            Sponsor(id: "ipalore", name: "ipaLore", color: Color(red: 0.20, green: 0.78, blue: 0.35), url: AirShareBrand.siteURL)
+            Sponsor(id: "ipalore", name: "FairDump", color: Color(red: 0.20, green: 0.78, blue: 0.35), url: AirShareBrand.siteURL)
         ]
     }
 

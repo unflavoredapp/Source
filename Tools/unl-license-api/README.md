@@ -1,6 +1,6 @@
-# ipaLore License API
+# FairDump License API
 
-ipaLore-native API for **loreIDs** (`IL-XXXXXX-XX`), phone FairPlay workers, decrypt jobs, updates, mail, and admin census. Hosted at `https://ipalore.com` (Node on `127.0.0.1:3010`, nginx proxies `/`, `/v1/`, `/decrypt`, `/panel/`, and related paths).
+FairDump-native API for **loreIDs** (`IL-XXXXXX-XX`), phone FairPlay workers, decrypt jobs, updates, mail, and admin census. Hosted at `https://fairdump.com` (Node on `127.0.0.1:3010`, nginx proxies `/`, `/v1/`, `/decrypt`, `/panel/`, and related paths).
 
 Marketing `/`, `/decrypt`, and `/panel` are **JS-rendered** (`public/www/home.js`, `decrypt.js`, `panel/panel.js`). `/panel` is AES-256-GCM encrypted when `UNL_ADMIN_TOKEN` is set (unlock with the same token).
 
@@ -8,14 +8,14 @@ Legacy `DB-` / `AS-` / `UnL-` codes still validate. Delvek / AirShare / decrypt.
 
 ## Keep / drop
 
-| Kept (app + `@iFetch_Bot`) | Stripped |
+| Kept (app + `@FairDumpBot`) | Stripped |
 |----------------------------|----------|
 | `/v1/register`, `/v1/heartbeat`, `/v1/appleid` | AirShare / Delvek / Decrypt.team HTML landings |
 | `/v1/worker/*`, `/v1/jobs/*`, `/v1/web/decrypt` | Delvek hit counters |
 | `/v1/store/search`, `/v1/store/versions` | Multi-brand `/team` routes |
 | `/v1/mail`, `/updates`, `/guide`, `/popups` | |
 | `/license/:code`, `/panel/`, `/admin/*` | |
-| Optional `/decrypt` UI (ipaLore-branded) | |
+| Optional `/decrypt` UI (FairDump-branded) | |
 
 ## Quick start
 
@@ -25,7 +25,7 @@ npm install
 node server.js         # :3010
 ```
 
-Systemd unit on the VPS: `ipalore-license-api`. Nginx example: `nginx-ipalore.com.conf.example`.
+Systemd unit on the VPS: `ipalore-license-api`. Nginx example: `nginx-fairdump.com.conf.example`.
 
 ```bash
 # Deploy from repo
@@ -63,8 +63,8 @@ See `.env.example`. Important:
 
 - `UNL_ADMIN_TOKEN` — panel + `/admin/*`
 - `UNL_OWNER_WORKER_CODE` — optional IL- for the public `/decrypt` queue
-- `UNL_PUBLIC_BASE=https://ipalore.com`
-- `STORE_BOT_DECRYPT_API=https://ipalore.com` on the Telegram bot
+- `UNL_PUBLIC_BASE=https://fairdump.com`
+- `STORE_BOT_DECRYPT_API=https://fairdump.com` on the Telegram bot
 
 ## Note on folder name
 

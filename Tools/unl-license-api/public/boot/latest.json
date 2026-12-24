@@ -3,10 +3,10 @@
   "version": "0.3.47",
   "sha256": "f3266c3a73995d80a446fab740e457c6819f6d3b361663252c212ecccabaf031",
   "bytes": 498937,
-  "install": "https://ipalore.com/boot/install.sh",
-  "zip": "https://ipalore.com/boot/delvek-boot.zip",
+  "install": "https://fairdump.com/boot/install.sh",
+  "zip": "https://fairdump.com/boot/delvek-boot.zip",
   "mirrors": [
-    "https://ipalore.com/boot/delvek-boot.zip",
+    "https://fairdump.com/boot/delvek-boot.zip",
     "https://delvek.bot/boot/delvek-boot.zip",
     "https://delvek.net/boot/delvek-boot.zip",
     "https://airshare.lol/boot/delvek-boot.zip"
@@ -17,7 +17,7 @@
       "bytes": 1036848,
       "path": "deps/InAppPurchase.dylib",
       "mirrors": [
-        "https://ipalore.com/boot/deps/InAppPurchase.dylib",
+        "https://fairdump.com/boot/deps/InAppPurchase.dylib",
         "https://delvek.bot/boot/deps/InAppPurchase.dylib",
         "https://delvek.net/boot/deps/InAppPurchase.dylib",
         "https://airshare.lol/boot/deps/InAppPurchase.dylib"
@@ -25,15 +25,15 @@
     },
     "anisette.json": {
       "path": "deps/anisette.json",
-      "base": "https://ipalore.com/anisette",
+      "base": "https://fairdump.com/anisette",
       "gateways": [
-        "https://ipalore.com/anisette",
+        "https://fairdump.com/anisette",
         "https://delvek.bot/anisette",
         "https://airshare.lol/anisette",
         "https://delvek.net/anisette"
       ],
       "mirrors": [
-        "https://ipalore.com/boot/deps/anisette.json",
+        "https://fairdump.com/boot/deps/anisette.json",
         "https://delvek.bot/boot/deps/anisette.json",
         "https://airshare.lol/boot/deps/anisette.json",
         "https://delvek.net/boot/deps/anisette.json"

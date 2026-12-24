@@ -10,8 +10,8 @@ Requires SAP-signed login via ipatool on a VPS (unsigned Store auth → HTTP 403
 
 Preferred FairPlay path — on-device phone worker (no jailbreak):
 
-  STORE_BOT_AS_CODE=IL-XXXXXX-XX     # ipaLore Settings loreID (or /linklore)
-  STORE_BOT_DECRYPT_API=https://ipalore.com
+  STORE_BOT_AS_CODE=IL-XXXXXX-XX     # FairDump Settings loreID (or /linklore)
+  STORE_BOT_DECRYPT_API=https://fairdump.com
   STORE_BOT_DECRYPT=auto              # auto|phone|appstorectl|ipadecrypt|off
   # Arm Website Decrypt Worker in the app, then paste an App Store URL
   # and tap the version button (not only latest).
@@ -23,7 +23,7 @@ Optional offline decrypt (londek/ipadecrypt, one-time JB mint):
 
 Optional:
   STORE_BOT_DIR=~/.delvek-store-bot
-  STORE_BOT_PUBLIC_BASE=https://ipalore.com/store-ipa
+  STORE_BOT_PUBLIC_BASE=https://fairdump.com/store-ipa
   STORE_BOT_KEYCHAIN_PASS=…          # ipatool file keychain (not Apple ID)
   STORE_BOT_STORE_BACKEND=ipatool|legacy
   STORE_BOT_IPADECRYPT_ROOT=…        # default $STORE_BOT_DIR/ipadecrypt
@@ -606,7 +606,7 @@ def main() -> int:
             if not isinstance(update, dict):
                 continue
             offset = int(update.get("update_id") or offset) + 1
-            # Channel IPA posts → optional website ingest (ipaLore Decrypted).
+            # Channel IPA posts → optional website ingest (FairDump Decrypted).
             channel_post = update.get("channel_post") or update.get("edited_channel_post")
             if isinstance(channel_post, dict):
                 try:
@@ -641,12 +641,12 @@ def main() -> int:
                             "title": f"Decrypt {label} build",
                             "description": lookup[:120],
                             "input_message_content": {
-                                "message_text": f"Pick a {label} version in @iFetch_Bot:\n{lookup}"
+                                "message_text": f"Pick a {label} version in @FairDumpBot:\n{lookup}"
                             },
                             "reply_markup": {
                                 "inline_keyboard": [[{
                                     "text": "Choose version",
-                                    "url": f"https://t.me/iFetch_Bot?start={payload}",
+                                    "url": f"https://t.me/FairDumpBot?start={payload}",
                                 }]]
                             },
                         })

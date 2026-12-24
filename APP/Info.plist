@@ -127,7 +127,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleDisplayName</key>
-	<string>ipaLore</string>
+	<string>FairDump</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -141,6 +141,7 @@
 			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>fairdump</string>
 				<string>ipalore</string>
 				<string>appisland</string>
 				<string>airshare</string>
@@ -215,9 +216,9 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Local network access is required for native device pairing, Wi‑Fi IPA transfer between nearby phones, and the temporary OTA install server.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>ipaLore can use a low-power location pulse to keep installs and decrypt jobs alive while the app is in the background.</string>
+	<string>FairDump can use a low-power location pulse to keep installs and decrypt jobs alive while the app is in the background.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>ipaLore optionally uses background location (significant-change / ultra-low power) so native installs and decrypt can finish after you leave the app — never for tracking.</string>
+	<string>FairDump optionally uses background location (significant-change / ultra-low power) so native installs and decrypt can finish after you leave the app — never for tracking.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_remotepairing-pairable-host._tcp</string>

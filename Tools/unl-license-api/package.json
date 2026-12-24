@@ -2,7 +2,7 @@
   "name": "ipalore-license-api",
   "version": "1.0.0",
   "private": true,
-  "description": "ipaLore loreID, FairPlay worker, and decrypt jobs API",
+  "description": "FairDump loreID, FairPlay worker, and decrypt jobs API",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

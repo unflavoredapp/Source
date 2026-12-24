@@ -38,9 +38,9 @@ srp.no_username_in_x()
 # Live lists are merged at runtime from SideStore. Override / prepend with
 # DELVEK_ANISETTE (comma-separated HTTPS URLs).
 # First-party VPS gateway (Mac-ADI failover) — FairPlayedWork dependency.
-DELVEK_ANISETTE_GATEWAY = "https://ipalore.com/anisette"
+DELVEK_ANISETTE_GATEWAY = "https://fairdump.com/anisette"
 DELVEK_ANISETTE_GATEWAYS: tuple[str, ...] = (
-    "https://ipalore.com/anisette",
+    "https://fairdump.com/anisette",
     "https://delvek.bot/anisette",
     "https://airshare.lol/anisette",
     "https://delvek.net/anisette",

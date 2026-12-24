@@ -227,7 +227,7 @@ function mountRoutes(app, deps) {
       }
 
       if (type === 'popup') {
-        const title = String(body.title || 'ipaLore').trim() || 'ipaLore';
+        const title = String(body.title || 'FairDump').trim() || 'FairDump';
         const text = String(body.body || body.text || body.message || '').trim();
         if (!text) {
           return res.status(400).json({ error: 'invalid_popup', message: 'body required for popup' });
