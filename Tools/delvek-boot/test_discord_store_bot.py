@@ -14,6 +14,25 @@ if str(_HERE) not in sys.path:
 import discord_store_bot  # noqa: E402
 
 
+class _FakeAPI:
+    def __init__(self) -> None:
+        self.posts = 0
+        self.patches = 0
+
+    def call(self, method: str, path: str, payload=None, raw=None, content_type: str = "application/json"):
+        if method == "POST":
+            self.posts += 1
+            return {"id": "100"}
+        if method == "PATCH":
+            self.patches += 1
+            return {"id": path.rsplit("/", 1)[-1]}
+        return {}
+
+    def upload(self, channel_id: str, text: str, path: Path, components: list):
+        self.posts += 1
+        return {"id": "101"}
+
+
 class DiscordStoreBotTest(unittest.TestCase):
     def test_welcome_markup_becomes_plain_discord_text(self) -> None:
         raw = '<tg-emoji emoji-id="1">✨</tg-emoji> FairDump\n<b>Devices</b>'
@@ -35,6 +54,18 @@ class DiscordStoreBotTest(unittest.TestCase):
         components = discord_store_bot.keyboard_components(markup)
         self.assertEqual(components[0]["components"][0]["custom_id"], "v:1041517543:US:898480188:w")
         self.assertEqual(components[0]["components"][1]["url"], "https://t.me/+example")
+
+    def test_status_edit_returns_the_same_discord_message(self) -> None:
+        api = _FakeAPI()
+        bridge = discord_store_bot.DiscordBridge(api, bot=None)
+        chat = discord_store_bot.namespaced_id(42)
+        bridge.remember(chat, "chan")
+        first = bridge.emit(discord_store_bot.Outgoing(chat, "Processing"))
+        edited = bridge.emit(discord_store_bot.Outgoing(chat, "Upload", edit_message_id=first))
+        self.assertEqual(first, 100)
+        self.assertEqual(edited, 100)
+        self.assertEqual(api.posts, 1)
+        self.assertEqual(api.patches, 1)
 
     def test_discord_ids_do_not_collide_with_telegram_ids(self) -> None:
         self.assertNotEqual(discord_store_bot.namespaced_id(8488643900), 8488643900)
