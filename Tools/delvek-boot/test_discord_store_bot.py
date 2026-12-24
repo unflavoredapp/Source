@@ -72,6 +72,23 @@ class DiscordStoreBotTest(unittest.TestCase):
 
         self.assertEqual(emit(discord_store_bot.Outgoing(chat, " again", edit_message_id=first)), first)
 
+    def test_login_records_the_discord_bot_identity(self) -> None:
+        import tempfile
+        from delvek_boot import bot_stats
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bot_stats.set_discord_bot_identity(
+                bot_id=1585579718462406738,
+                username="FairDump",
+                first_name="FairDump",
+                root=root,
+            )
+            snap = bot_stats.snapshot(root)
+            self.assertEqual(snap["discordBot"]["id"], 1585579718462406738)
+            self.assertEqual(snap["discordBot"]["username"], "FairDump")
+            self.assertIsNone(snap["bot"]["username"])
+
     def test_discord_ids_do_not_collide_with_telegram_ids(self) -> None:
         self.assertNotEqual(discord_store_bot.namespaced_id(8488643900), 8488643900)
         self.assertEqual(

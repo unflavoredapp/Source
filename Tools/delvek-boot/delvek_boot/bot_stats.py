@@ -68,6 +68,15 @@ def _empty() -> dict[str, Any]:
             "lastActivityAt": None,
             "active": False,
         },
+        "discordBot": {
+            "id": None,
+            "username": None,
+            "firstName": None,
+            "startedAt": None,
+            "lastPollAt": None,
+            "lastActivityAt": None,
+            "active": False,
+        },
         "totals": {
             "messages": 0,
             "downloads": 0,
@@ -97,6 +106,8 @@ def _load(root: Path | None = None) -> dict[str, Any]:
     base.update({k: v for k, v in data.items() if k in base})
     if isinstance(data.get("bot"), dict):
         base["bot"].update(data["bot"])
+    if isinstance(data.get("discordBot"), dict):
+        base["discordBot"].update(data["discordBot"])
     if isinstance(data.get("totals"), dict):
         base["totals"].update(data["totals"])
     if isinstance(data.get("chats"), dict):
@@ -106,9 +117,7 @@ def _load(root: Path | None = None) -> dict[str, Any]:
     return base
 
 
-def _write(data: dict[str, Any], root: Path | None = None) -> None:
-    data["updatedAt"] = _now()
-    bot = data.get("bot") if isinstance(data.get("bot"), dict) else {}
+def _mark_active(bot: dict[str, Any]) -> None:
     last = str(bot.get("lastActivityAt") or bot.get("lastPollAt") or "")
     active = False
     if last:
@@ -118,7 +127,16 @@ def _write(data: dict[str, Any], root: Path | None = None) -> None:
         except (OverflowError, ValueError):
             active = False
     bot["active"] = active
+
+
+def _write(data: dict[str, Any], root: Path | None = None) -> None:
+    data["updatedAt"] = _now()
+    bot = data.get("bot") if isinstance(data.get("bot"), dict) else {}
+    _mark_active(bot)
     data["bot"] = bot
+    discord_bot = data.get("discordBot") if isinstance(data.get("discordBot"), dict) else {}
+    _mark_active(discord_bot)
+    data["discordBot"] = discord_bot
     payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
     primary = stats_path(root)
     primary.parent.mkdir(parents=True, exist_ok=True)
@@ -174,8 +192,75 @@ def mark_poll(root: Path | None = None) -> None:
         _write(data, root)
 
 
+DISCORD_ID_FLAG = 1 << 62
+
+
+def set_discord_bot_identity(
+    *,
+    bot_id: int | None,
+    username: str | None,
+    first_name: str | None = None,
+    root: Path | None = None,
+) -> None:
+    with _LOCK:
+        data = _load(root)
+        bot = data["discordBot"]
+        if bot_id is not None:
+            bot["id"] = int(bot_id)
+        if username:
+            bot["username"] = str(username).lstrip("@")
+        if first_name:
+            bot["firstName"] = str(first_name)
+        if not bot.get("startedAt"):
+            bot["startedAt"] = _now()
+        bot["lastPollAt"] = _now()
+        data["discordBot"] = bot
+        _write(data, root)
+
+
+def mark_discord_poll(root: Path | None = None) -> None:
+    with _LOCK:
+        data = _load(root)
+        data["discordBot"]["lastPollAt"] = _now()
+        _write(data, root)
+
+
+def _touch_activity(data: dict[str, Any], chat_id: int | str) -> None:
+    key = "discordBot" if discord_user_id(chat_id) else "bot"
+    bot = data.get(key)
+    if not isinstance(bot, dict):
+        bot = {}
+        data[key] = bot
+    bot["lastActivityAt"] = _now()
+
+
 def _chat_key(chat_id: int | str) -> str:
     return str(chat_id)
+
+
+def discord_user_id(chat_id: int | str) -> str:
+    try:
+        value = int(chat_id)
+    except (TypeError, ValueError):
+        return ""
+    if value & DISCORD_ID_FLAG:
+        return str(value & ~DISCORD_ID_FLAG)
+    return ""
+
+
+def chat_source(chat_id: int | str) -> str:
+    return "discord" if discord_user_id(chat_id) else "telegram"
+
+
+def annotate_identity(row: dict[str, Any]) -> dict[str, Any]:
+    chat_id = row.get("chatId")
+    discord_id = discord_user_id(chat_id) if chat_id is not None else ""
+    if discord_id:
+        row["source"] = "discord"
+        row["discordId"] = discord_id
+    else:
+        row.setdefault("source", "telegram")
+    return row
 
 
 def _ensure_chat(
@@ -229,6 +314,7 @@ def _ensure_chat(
     if last_name:
         row["lastName"] = str(last_name)
     row["lastSeenAt"] = _now()
+    annotate_identity(row)
     chats[key] = row
     return row
 
@@ -237,6 +323,7 @@ def _append_event(data: dict[str, Any], event: dict[str, Any]) -> None:
     events = data.get("events")
     if not isinstance(events, list):
         events = []
+    annotate_identity(event)
     events.append(event)
     data["events"] = events[-_MAX_EVENTS:]
 
@@ -577,7 +664,7 @@ def record_message(
         preview = " ".join(str(text or "").split())
         row["lastText"] = preview[:160]
         data["totals"]["messages"] = int(data["totals"].get("messages") or 0) + 1
-        data["bot"]["lastActivityAt"] = _now()
+        _touch_activity(data, chat_id)
         event_kind = _infer_message_kind(preview, kind)
         _append_event(
             data,
@@ -623,7 +710,7 @@ def record_download(
             row["failures"] = int(row.get("failures") or 0) + 1
             data["totals"]["failures"] = int(data["totals"].get("failures") or 0) + 1
         data["totals"]["downloads"] = int(data["totals"].get("downloads") or 0) + 1
-        data["bot"]["lastActivityAt"] = _now()
+        _touch_activity(data, chat_id)
         reason = (fail_reason or "").strip() or (
             "" if ok else classify_fail_reason(detail, path=path)
         )
@@ -710,7 +797,7 @@ def record_decrypt(
             row["decrypts"] = int(row.get("decrypts") or 0) + 1
             data["totals"]["decrypts"] = int(data["totals"].get("decrypts") or 0) + 1
             _bump_decrypt_ats(row)
-        data["bot"]["lastActivityAt"] = _now()
+        _touch_activity(data, chat_id)
         reason = (fail_reason or "").strip() or (
             "" if ok else classify_fail_reason(detail, path=path)
         )
@@ -760,7 +847,7 @@ def record_proxy_retry(
         row = _ensure_chat(data, chat_id=chat_id, username=username)
         row["proxyRetries"] = int(row.get("proxyRetries") or 0) + 1
         data["totals"]["proxyRetries"] = int(data["totals"].get("proxyRetries") or 0) + 1
-        data["bot"]["lastActivityAt"] = _now()
+        _touch_activity(data, chat_id)
         via = f"{_path_label(from_path) or from_path} → {_path_label(to_path) or to_path}"
         text = " ".join(str(detail or via).split())[:240]
         event: dict[str, Any] = {
@@ -799,7 +886,7 @@ def record_transfer(
         row = _ensure_chat(data, chat_id=chat_id, username=username)
         row["transfers"] = int(row.get("transfers") or 0) + 1
         data["totals"]["transfers"] = int(data["totals"].get("transfers") or 0) + 1
-        data["bot"]["lastActivityAt"] = _now()
+        _touch_activity(data, chat_id)
         size_label = _size_label(size_bytes)
         title = " ".join(str(detail or "").split())[:160]
         bits = [b for b in [title, version and f"v{version}", size_label, _path_label(path)] if b]
@@ -863,7 +950,7 @@ def set_suspended(
         else:
             row["suspendedAt"] = ""
             row["suspendedReason"] = ""
-        data["bot"]["lastActivityAt"] = _now()
+        _touch_activity(data, chat_id)
         _append_event(
             data,
             {

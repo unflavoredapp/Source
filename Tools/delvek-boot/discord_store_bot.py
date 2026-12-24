@@ -24,6 +24,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from delvek_boot import bot_stats  # noqa: E402
 from delvek_boot.tgstore import Incoming, Outgoing, SessionBook, StoreBot  # noqa: E402
 
 API = "https://discord.com/api/v10"
@@ -274,6 +275,15 @@ def run() -> None:
         raise SystemExit("Discord bot login failed")
     app_id = str(me.get("id"))
     try:
+        bot_stats.set_discord_bot_identity(
+            bot_id=int(me.get("id") or 0) or None,
+            username=str(me.get("username") or "") or None,
+            first_name=str(me.get("global_name") or me.get("username") or "") or None,
+            root=root,
+        )
+    except Exception as exc:
+        print(f"discord bot stats: {exc}", flush=True)
+    try:
         _register_commands(api, app_id)
     except RuntimeError as exc:
         print(f"slash commands: {exc}", flush=True)
@@ -315,6 +325,7 @@ def run() -> None:
             time.sleep(interval)
             try:
                 ws.send(json.dumps({"op": 1, "d": sequence["value"]}))
+                bot_stats.mark_discord_poll(root)
             except Exception:
                 return
 
@@ -354,6 +365,10 @@ def run() -> None:
                 data = event.get("d") or {}
                 if kind == "READY":
                     print("discord gateway ready", flush=True)
+                    try:
+                        bot_stats.mark_discord_poll(root)
+                    except Exception as exc:
+                        print(f"discord bot stats: {exc}", flush=True)
                     continue
                 if kind == "MESSAGE_CREATE":
                     author = data.get("author") or {}

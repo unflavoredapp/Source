@@ -350,6 +350,7 @@
       gap: 16px;
       align-items: start;
     }
+    .shell.profile-open { grid-template-columns: 1fr; }
     .side {
       position: sticky;
       top: 16px;
@@ -439,8 +440,8 @@
       <div>
       <div id="homePane">
         <section class="admin-pane on" data-section="overview">
-        <h1>Telegram store bot</h1>
-        <p class="sub">Live activity, users, and ops history for @FairDumpBot.</p>
+        <h1>Store bots</h1>
+        <p class="sub">Live activity, users, and ops history for the Telegram and Discord bots.</p>
 
         <div class="card" id="botCard"></div>
         <div class="grid" id="metrics"></div>
@@ -591,10 +592,10 @@
 
         <section class="admin-pane" data-section="users">
         <h1>Users</h1>
-        <p class="sub">Telegram users who have used the bot.</p>
+        <p class="sub">Telegram and Discord users who have used the bots.</p>
         <div class="card">
           <div class="section-title">Users</div>
-          <input class="search" id="userSearch" placeholder="Search username / chat id / license code" />
+          <input class="search" id="userSearch" placeholder="Search username / Discord id / chat id / license code" />
           <div id="users"></div>
         </div>
         </section>
@@ -679,6 +680,7 @@
       profilePane.classList.toggle("hidden", name !== "profile");
       backBtn.classList.toggle("hidden", name !== "profile");
       document.getElementById("adminNav").classList.toggle("hidden", name === "profile");
+      document.querySelector(".shell").classList.toggle("profile-open", name === "profile");
     }
 
     async function api(path, opts = {}) {
@@ -707,7 +709,12 @@
     function displayName(chat) {
       if (chat.username) return "@" + chat.username;
       const n = [chat.firstName, chat.lastName].filter(Boolean).join(" ").trim();
-      return n || ("chat " + (chat.chatId || "?"));
+      return n || ("chat " + (chat.discordId || chat.chatId || "?"));
+    }
+
+    function identityLine(row) {
+      if (row && row.source === "discord") return "discord " + (row.discordId || row.chatId || "");
+      return "id " + ((row && row.chatId) || "");
     }
 
     function kindMeta(kind) {
@@ -855,11 +862,12 @@
     function renderLog(e) {
       const meta = kindMeta(e.kind);
       const whoBase = e.username ? "@" + e.username
-        : (e.chatId != null && e.chatId !== "" ? "chat " + e.chatId : (e.ip || "—"));
+        : (e.discordId ? "discord " + e.discordId : (e.chatId != null && e.chatId !== "" ? "chat " + e.chatId : (e.ip || "—")));
       const decryptN = e.decrypts != null ? Number(e.decrypts) : null;
       const who = decryptN != null && !Number.isNaN(decryptN)
         ? `${esc(whoBase)}<span class="decrypts">${esc(decryptN)} decrypts</span>`
         : esc(whoBase);
+      const whoId = e.source === "discord" && e.discordId ? ` · discord ${e.discordId}` : "";
       const title = e.title || "";
       const kind = String(e.kind || "");
       const isDownload = kind.startsWith("download_");
@@ -888,7 +896,7 @@
             <span class="kind ${meta.cls}">${esc(meta.label)}</span>
             <span class="when" title="${esc(e.at || "")}">${esc(formatWhen(e.at))}</span>
           </div>
-          <div class="who">${who}</div>
+          <div class="who">${who}${esc(whoId)}</div>
           ${primary ? `<div class="body">${esc(primary)}</div>` : ""}
           ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
           ${renderTimeline(e.timeline)}
@@ -1140,18 +1148,28 @@
 
     function renderHome(data) {
       const bot = data.bot || {};
+      const discordBot = data.discordBot || {};
       const totals = data.totals || {};
       const analytics = data.analytics || {};
-      const active = !!bot.active;
+      const botBlock = (label, row, handle) => {
+        const active = !!row.active;
+        return `
+          <div class="bot-block">
+            <div class="row" style="margin-bottom:10px">
+              <span class="dot ${active ? "on" : ""}"></span>
+              <strong>${active ? "Active" : "Idle / offline"}</strong>
+              <span style="flex:1"></span>
+              <span class="mono" style="color:var(--accent)">${esc(handle)}</span>
+            </div>
+            <div class="label-row"><span>Bot</span><span>${esc(label)}</span></div>
+            ${row.id != null ? `<div class="label-row"><span>Bot id</span><span>${esc(row.id)}</span></div>` : ""}
+            ${row.lastActivityAt ? `<div class="label-row"><span>Last activity</span><span>${esc(row.lastActivityAt)}</span></div>` : ""}
+          </div>`;
+      };
       document.getElementById("botCard").innerHTML = `
-        <div class="row" style="margin-bottom:10px">
-          <span class="dot ${active ? "on" : ""}"></span>
-          <strong>${active ? "Active" : "Idle / offline"}</strong>
-          <span style="flex:1"></span>
-          <span class="mono" style="color:var(--accent)">${bot.username ? "@" + esc(bot.username) : ""}</span>
-        </div>
-        ${bot.id != null ? `<div class="label-row"><span>Bot id</span><span>${esc(bot.id)}</span></div>` : ""}
-        ${bot.lastActivityAt ? `<div class="label-row"><span>Last activity</span><span>${esc(bot.lastActivityAt)}</span></div>` : ""}
+        ${botBlock("Telegram", bot, bot.username ? "@" + bot.username : "")}
+        <div style="height:1px;background:var(--line);margin:12px 0"></div>
+        ${botBlock("Discord", discordBot, discordBot.username || "")}
         ${totals.suspended ? `<div class="label-row"><span>Suspended</span><span>${esc(totals.suspended)}</span></div>` : ""}
       `;
 
@@ -1222,7 +1240,7 @@
       const q = (document.getElementById("userSearch").value || "").trim().toLowerCase();
       const chats = (data.chats || []).filter((c) => {
         if (!q) return true;
-        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.lastText, ...(c.loreCodes || [])]
+        const hay = [c.username, c.firstName, c.lastName, c.chatId, c.discordId, c.source, c.lastText, ...(c.loreCodes || [])]
           .map((x) => String(x || "").toLowerCase()).join(" ");
         return hay.includes(q);
       });
@@ -1233,13 +1251,13 @@
                 <span>${esc(displayName(c))} ${c.suspended ? '<span class="pill bad">suspended</span>' : ""}</span>
                 <span class="count">${esc(c.decrypts || 0)} decrypts</span>
               </div>
-              <div class="meta mono">id ${esc(c.chatId || "")}</div>
+              <div class="meta mono">${esc(identityLine(c))}</div>
               <div class="meta">Downloads ${esc(c.downloads || 0)} · ok ${esc(c.successes || 0)} · fail ${esc(c.failures || 0)}</div>
               ${(c.workers || []).map((w) => `<div class="worker ${w.online ? "on" : ""}">${esc(workerLine(w))}</div>`).join("")}
               ${c.lastText ? `<div class="last">${esc(c.lastText)}</div>` : ""}
             </div>
           `).join("")
-        : `<p class="muted" style="margin:0;font-size:0.85rem">No Telegram users recorded yet.</p>`;
+        : `<p class="muted" style="margin:0;font-size:0.85rem">No Telegram or Discord users recorded yet.</p>`;
 
       document.querySelectorAll("#logFilters [data-log-filter]").forEach((btn) => {
         btn.classList.toggle("on", btn.getAttribute("data-log-filter") === logFilter);
@@ -1257,9 +1275,9 @@
       document.getElementById("profileCard").innerHTML = `
         <div class="profile-head">
           <div>
-            <div class="muted" style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em">Telegram user profile</div>
+            <div class="muted" style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.06em">${c.source === "discord" ? "Discord user profile" : "Telegram user profile"}</div>
             <h2>${esc(name)}</h2>
-            <div class="mono muted" style="margin-top:4px">id ${esc(c.chatId || "")}</div>
+            <div class="mono muted" style="margin-top:4px">${esc(identityLine(c))}</div>
           </div>
           <span class="pill ${suspended ? "bad" : "ok"}">${suspended ? "suspended" : "active"}</span>
         </div>

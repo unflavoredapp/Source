@@ -409,6 +409,60 @@ class AdminWorkerTests(unittest.TestCase):
         self.assertEqual(worker["appState"], "background")
         self.assertEqual(detail["decrypts"][0]["worker"]["battery"], 64)
 
+    def test_payload_lists_telegram_then_discord_and_names_discord_users(self):
+        original = STATS.read_text()
+        discord_chat = (1 << 62) | 4242
+        raw = json.loads(original)
+        raw["discordBot"] = {
+            "id": 1585579718462406738,
+            "username": "FairDump",
+            "active": True,
+            "lastActivityAt": FRESH,
+        }
+        raw["chats"][str(discord_chat)] = {
+            "chatId": discord_chat,
+            "username": "discorder",
+            "firstName": "Discord User",
+            "downloads": 1,
+            "successes": 1,
+            "failures": 0,
+            "decrypts": 1,
+            "lastSeenAt": FRESH,
+            "lastText": "/start",
+        }
+        raw["events"].append({
+            "at": FRESH,
+            "kind": "decrypt_ok",
+            "chatId": discord_chat,
+            "username": "discorder",
+            "decrypts": 1,
+            "text": "App",
+        })
+        STATS.write_text(json.dumps(raw))
+        try:
+            payload = app_server.bot_stats_payload()
+        finally:
+            STATS.write_text(original)
+        self.assertEqual(payload["bot"]["username"], "FairDumpBot")
+        self.assertEqual(payload["discordBot"]["username"], "FairDump")
+        self.assertEqual(payload["discordBot"]["id"], "1585579718462406738")
+        discord_user = next(row for row in payload["chats"] if row.get("discordId") == "4242")
+        self.assertEqual(discord_user["source"], "discord")
+        self.assertEqual(discord_user["username"], "discorder")
+        self.assertEqual(discord_user["chatId"], str(discord_chat))
+        telegram_user = next(row for row in payload["chats"] if str(row.get("chatId")) == "42")
+        self.assertEqual(telegram_user["source"], "telegram")
+        decrypt = next(row for row in payload["events"] if row.get("discordId") == "4242")
+        self.assertEqual(decrypt["source"], "discord")
+        self.assertEqual(decrypt["username"], "discorder")
+        detail = app_server.build_user_detail(json.loads(STATS.read_text()) | {
+            "chats": {str(discord_chat): raw["chats"][str(discord_chat)]},
+            "events": [raw["events"][-1]],
+        }, str(discord_chat))
+        self.assertEqual(detail["chat"]["discordId"], "4242")
+        self.assertEqual(detail["chat"]["source"], "discord")
+        self.assertEqual(detail["chat"]["chatId"], str(discord_chat))
+
     def test_missing_license_store_does_not_break_console(self):
         missing = TMP_PATH / "missing.json"
         original = app_server.LICENSE_DB
