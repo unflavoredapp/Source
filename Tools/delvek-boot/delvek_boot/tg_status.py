@@ -208,8 +208,10 @@ class StatusPanel:
             if mid is None and self.message_id:
                 self.message_id = None
                 return self._send_or_edit(force=True)
+            if isinstance(mid, int) and mid > 0:
+                self.message_id = mid
             self._last_edit = time.time()
-            return self.message_id if mid is None else mid
+            return self.message_id
 
         mid = self._emit_safe(Outgoing(self.chat_id, text, parse_mode=parse))
         if mid == -1 and self._custom_ok:

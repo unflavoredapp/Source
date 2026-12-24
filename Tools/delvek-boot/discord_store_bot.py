@@ -88,6 +88,23 @@ def _message_id(payload: dict | None) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
+def _retry_after(detail: str, headers) -> float:
+    wait = 0.0
+    try:
+        payload = json.loads(detail)
+        wait = float(payload.get("retry_after") or 0)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        wait = 0.0
+    if wait <= 0 and headers is not None:
+        try:
+            wait = float(headers.get("Retry-After") or 0)
+        except (TypeError, ValueError):
+            wait = 0.0
+    if wait <= 0:
+        wait = 1.0
+    return min(max(wait, 0.2), 5.0)
+
+
 def _copied_ipa(message_id: int) -> Path | None:
     try:
         from delvek_boot.tgstore import local_ipa_for_message
@@ -112,25 +129,32 @@ class DiscordAPI:
 
     def call(self, method: str, path: str, payload: dict | list | None = None, raw: bytes | None = None, content_type: str = "application/json") -> dict | list | None:
         data = raw if raw is not None else (None if payload is None else json.dumps(payload).encode())
-        req = urllib.request.Request(
-            API + path,
-            data=data,
-            method=method,
-            headers={
-                "Authorization": "Bot " + self.token,
-                "User-Agent": USER_AGENT,
-                "Content-Type": content_type,
-            },
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=60) as res:
-                body = res.read()
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:300]
-            raise RuntimeError(f"Discord {method} {path} failed: {exc.code} {detail}") from exc
-        if not body:
-            return None
-        return json.loads(body.decode())
+        last_error: Exception | None = None
+        for attempt in range(6):
+            req = urllib.request.Request(
+                API + path,
+                data=data,
+                method=method,
+                headers={
+                    "Authorization": "Bot " + self.token,
+                    "User-Agent": USER_AGENT,
+                    "Content-Type": content_type,
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=60) as res:
+                    body = res.read()
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", "replace")[:300]
+                last_error = RuntimeError(f"Discord {method} {path} failed: {exc.code} {detail}")
+                if exc.code == 429 and attempt < 5:
+                    time.sleep(_retry_after(detail, exc.headers))
+                    continue
+                raise last_error from exc
+            if not body:
+                return None
+            return json.loads(body.decode())
+        raise last_error or RuntimeError(f"Discord {method} {path} failed")
 
     def upload(self, channel_id: str, text: str, path: Path, components: list[dict]) -> dict:
         boundary = "fairdumpdiscord"
@@ -195,8 +219,13 @@ class DiscordBridge:
             try:
                 self.api.call("PATCH", f"/channels/{channel_id}/messages/{int(msg.edit_message_id)}", body)
                 return int(msg.edit_message_id)
-            except RuntimeError:
-                pass
+            except RuntimeError as exc:
+                # A missing message can be replaced. Any other edit failure,
+                # including a rate limit that already retried, must stay on
+                # the same bubble instead of posting a new status message.
+                detail = str(exc)
+                if " 404 " not in detail and "Unknown Message" not in detail:
+                    raise
         sent = self.api.call("POST", f"/channels/{channel_id}/messages", body)
         return _message_id(sent if isinstance(sent, dict) else None)
 
