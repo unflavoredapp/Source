@@ -408,7 +408,6 @@
           "</div>" +
           "<div class=\"banner-side\">" +
             "<div class=\"banner-side-row\">" +
-              "<button class=\"library-icon\" id=\"libraryAdd\" type=\"button\" aria-label=\"Favorite\" title=\"Favorite\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" d=\"M12 20s-7-4.4-7-9.2C5 8 6.8 6.4 9 6.4c1.3 0 2.4.6 3 1.6.6-1 1.7-1.6 3-1.6 2.2 0 4 1.6 4 4.4C19 15.6 12 20 12 20z\"/></svg></button>" +
               "<a class=\"verify-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">App Verification</a>" +
             "</div>" +
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
@@ -1863,31 +1862,7 @@
       apps = Array.isArray(data.apps) ? data.apps : [];
       if (page === "home") renderHome();
       else if (page === "apps") renderApps();
-      else if (page === "app") {
-        renderApp();
-        var add = $("libraryAdd");
-        if (add) {
-          add.addEventListener("click", function () {
-            var id = params().get("id") || "";
-            refreshLogin().then(function (user) {
-              if (!user) {
-                location.href = "/login";
-                return;
-              }
-              fetch("/api/account/library", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id: id, add: true })
-              }).then(function () {
-                add.classList.add("on");
-                add.setAttribute("aria-label", "Favorited");
-                add.setAttribute("title", "Favorited");
-              });
-            });
-          });
-        }
-      }
+      else if (page === "app") renderApp();
       else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem") paintFooter(apps);
     }).catch(function () {
       var empty = $("empty") || $("recent");
