@@ -54,7 +54,9 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn('id="file"', script)
         self.assertIn('type="file"', script)
         self.assertIn("src.origin !== location.origin", script)
-        self.assertIn("d.url.pathname.endsWith('.dylib')", script)
+        self.assertIn("url.pathname.toLowerCase().endsWith('.dylib')", script)
+        self.assertIn("show(data, location.href, false);", script)
+        self.assertIn("loadUrl();", script)
 
 
 class DylibLibraryHTTPTest(unittest.TestCase):

@@ -26,6 +26,7 @@ document.body.insertAdjacentHTML('beforeend', `
 
 const $ = id => document.getElementById(id);
 let items = [];
+let loadId = 0;
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -52,48 +53,97 @@ function render() {
     }));
 }
 
-function show(data, src) {
-  items = (data.dylibs || [])
-    .map(d => ({ ...d, url: new URL(d.url, src) }))
-    .filter(d => d.url.origin === location.origin && d.url.pathname.endsWith('.dylib'))
-    .map(d => ({
-      name: String(d.name), version: d.version || '?', size: d.size || 0,
-      license: d.license || 'No license listed',
-      digest: d.sha256 || 'No checksum available', url: d.url.href
-    }));
+function entryUrl(row) {
+  return row && (row.url || row.file || row.downloadURL || row.downloadUrl);
+}
+
+function collect(data) {
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.dylibs)) return data.dylibs;
+  const found = [];
+  const walk = node => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    const raw = entryUrl(node);
+    if (typeof raw === 'string' && raw.split('?')[0].toLowerCase().endsWith('.dylib')) found.push(node);
+    Object.values(node).forEach(walk);
+  };
+  walk(data);
+  return found;
+}
+
+function show(data, src, sameSiteOnly) {
+  items = collect(data).flatMap(row => {
+    if (!row || typeof row !== 'object') return [];
+    const raw = entryUrl(row);
+    if (!raw) return [];
+    let url;
+    try {
+      url = new URL(String(raw), src);
+    } catch {
+      return [];
+    }
+    if (!url.pathname.toLowerCase().endsWith('.dylib')) return [];
+    if (sameSiteOnly && url.origin !== location.origin) return [];
+    if (!sameSiteOnly && url.protocol !== 'https:' && url.protocol !== 'http:') return [];
+    const name = row.name || decodeURIComponent(url.pathname.split('/').pop() || 'Dylib');
+    return [{
+      name: String(name),
+      version: row.version || '?',
+      size: row.size || 0,
+      license: row.license || 'No license listed',
+      digest: row.sha256 || 'No checksum available',
+      url: url.href
+    }];
+  });
   $('status').textContent = `${items.length} dylibs`;
   render();
 }
 
-$('form').addEventListener('submit', async e => {
-  e.preventDefault();
+async function loadUrl() {
+  const id = ++loadId;
   items = [];
   render();
   $('status').textContent = 'Loading...';
   try {
-    // Only your own site's manifest and files are listed
     const src = new URL($('repo').value.trim(), location.href);
     if (src.origin !== location.origin) throw new Error('Use a JSON file hosted on this site');
     const res = await fetch(src);
     if (!res.ok) throw new Error('Server returned ' + res.status);
-    show(await res.json(), src);
+    const data = await res.json();
+    if (id !== loadId) return;
+    show(data, src, true);
   } catch (err) {
+    if (id !== loadId) return;
     $('status').textContent = err.message;
   }
+}
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  loadUrl();
 });
 
 $('file').addEventListener('change', async () => {
   const file = $('file').files[0];
   if (!file) return;
+  const id = ++loadId;
   items = [];
   render();
   $('status').textContent = 'Loading...';
   try {
-    show(JSON.parse(await file.text()), location.href);
+    const data = JSON.parse(await file.text());
+    if (id !== loadId) return;
+    show(data, location.href, false);
   } catch (err) {
+    if (id !== loadId) return;
     $('status').textContent = err.message;
   }
 });
 
 $('filter').addEventListener('input', render);
+loadUrl();
 })();
