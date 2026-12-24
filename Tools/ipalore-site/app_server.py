@@ -5126,6 +5126,15 @@ _SLICE_LEDGER = re.compile(
     re.I,
 )
 _BINARY_STATUS = re.compile(r"^binary:\s*(.+?)\s*·\s*status\s+(\S+)", re.I)
+_PHONE_VERIFY = re.compile(
+    r"^verify:\s*Mach-O\s+(\d+),\s*decrypted\s+(\d+),\s*encrypted remaining\s+(\d+)"
+    r"(?:\s*·\s*entropy\s+(.+))?$",
+    re.I,
+)
+_HOST_SUMMARY = re.compile(
+    r"summary:\s*(\d+)\s+plain,\s*(\d+)\s+encrypted,\s*(\d+)\s+Mach-O",
+    re.I,
+)
 
 
 def _parse_int(value: str) -> int:
@@ -5153,6 +5162,18 @@ def parse_decrypt_diagnostics(text: str) -> dict:
     binaries: list[dict] = []
     current: dict | None = None
     pending_name = ""
+    phone = {
+        "recorded": False,
+        "status": "not recorded",
+        "summary": "",
+        "machO": None,
+        "decrypted": None,
+        "encryptedRemaining": None,
+        "entropy": "",
+        "failures": [],
+        "raw": "",
+        "checkedAt": "",
+    }
 
     def ensure(name: str) -> dict:
         nonlocal current
@@ -5166,6 +5187,35 @@ def parse_decrypt_diagnostics(text: str) -> dict:
     for raw in str(text or "").splitlines():
         line = raw.strip()
         if not line:
+            continue
+        if line.startswith("verify failed:"):
+            phone["recorded"] = True
+            phone["status"] = "failed"
+            phone["failures"].append(line.split(":", 1)[1].strip())
+            phone["raw"] = (phone["raw"] + "\n" + line).strip()
+            continue
+        if line.startswith("verify skipped:"):
+            phone["recorded"] = True
+            if phone["status"] != "failed":
+                phone["status"] = "skipped"
+            phone["summary"] = line.split(":", 1)[1].strip()
+            phone["raw"] = (phone["raw"] + "\n" + line).strip()
+            continue
+        if line.startswith("verify:"):
+            phone["recorded"] = True
+            phone["summary"] = line.split(":", 1)[1].strip()
+            phone["raw"] = (phone["raw"] + "\n" + line).strip()
+            checked = _PHONE_VERIFY.match(line)
+            if checked:
+                remaining = int(checked.group(3))
+                phone["machO"] = int(checked.group(1))
+                phone["decrypted"] = int(checked.group(2))
+                phone["encryptedRemaining"] = remaining
+                phone["entropy"] = (checked.group(4) or "").strip()
+                if phone["status"] != "failed":
+                    phone["status"] = "clean" if remaining == 0 else "failed"
+            elif phone["status"] not in ("failed", "skipped"):
+                phone["status"] = "recorded"
             continue
         status = _BINARY_STATUS.match(line)
         if status:
@@ -5268,11 +5318,14 @@ def parse_decrypt_diagnostics(text: str) -> dict:
         for slice_row in binary["slices"]:
             pages_ok += int(slice_row.get("pagesOk") or 0)
             pages_total += int(slice_row.get("pagesTotal") or 0)
+    if phone["failures"] and phone["status"] != "failed":
+        phone["status"] = "failed"
     return {
         "binaries": binaries,
         "pagesOk": pages_ok,
         "pagesTotal": pages_total,
         "binaryCount": len(binaries),
+        "phoneValidation": phone,
     }
 
 
@@ -5310,6 +5363,184 @@ def _log_token_for_app(app_id: str) -> str:
     return direct.stem if direct else ""
 
 
+def _job_id_from_decrypt_log(text: str) -> str:
+    for line in str(text or "").splitlines():
+        if line.startswith("job:"):
+            return line.split(":", 1)[1].strip()[:80]
+    return ""
+
+
+def host_ipa_validation(job_id: str) -> dict:
+    """Host cryptid check stored on the decrypt job after the IPA upload."""
+    blank = {
+        "recorded": False,
+        "status": "not recorded",
+        "summary": "",
+        "plain": None,
+        "encrypted": None,
+        "machO": None,
+        "raw": "",
+        "checkedAt": "",
+    }
+    job_key = str(job_id or "").strip()
+    if not job_key:
+        return blank
+    raw, error = _read_license_db()
+    if raw is None or error:
+        return blank
+    jobs = raw.get("jobs") if isinstance(raw.get("jobs"), dict) else {}
+    job = jobs.get(job_key)
+    if not isinstance(job, dict):
+        return blank
+    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+    summary = str(meta.get("verificationSummary") or "").strip()
+    verification = str(meta.get("verification") or "").strip().lower()
+    checked_at = _host_checked_at(job)
+    match = _HOST_SUMMARY.search(summary)
+    if match:
+        encrypted = int(match.group(2))
+        failed = verification == "failed" or encrypted > 0
+        return {
+            "recorded": True,
+            "status": "failed" if failed else "clean",
+            "summary": summary,
+            "plain": int(match.group(1)),
+            "encrypted": encrypted,
+            "machO": int(match.group(3)),
+            "raw": summary,
+            "checkedAt": checked_at,
+        }
+    if verification == "failed":
+        raw = summary or str(job.get("error") or "Host verification failed")
+        return {
+            **blank,
+            "recorded": True,
+            "status": "failed",
+            "summary": raw,
+            "raw": raw,
+            "checkedAt": checked_at,
+        }
+    if verification == "skipped" or "host verify skipped" in summary.lower():
+        raw = summary or "host verify skipped"
+        return {
+            **blank,
+            "recorded": True,
+            "status": "skipped",
+            "summary": raw,
+            "raw": raw,
+            "checkedAt": checked_at,
+        }
+    return blank
+
+
+def _history_rows(job: dict) -> list[dict]:
+    rows = job.get("history") if isinstance(job.get("history"), list) else []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _phone_checked_at(job: dict) -> str:
+    found = ""
+    for row in _history_rows(job):
+        message = str(row.get("message") or "").strip()
+        if message.startswith(("verify:", "verify failed:", "verify skipped:")):
+            found = str(row.get("at") or found)
+    return found
+
+
+def _host_checked_at(job: dict) -> str:
+    """Time recorded when the host IPA check finished."""
+    found = ""
+    for row in _history_rows(job):
+        message = str(row.get("message") or "").strip()
+        phase = str(row.get("phase") or "")
+        if message.startswith("VPS fetched"):
+            found = str(row.get("at") or found)
+        elif message.startswith("IPA ready") and "summary:" in message:
+            found = str(row.get("at") or found)
+        elif message.startswith("Host verification failed") or phase == "verify_failed":
+            found = str(row.get("at") or found)
+    return found
+
+
+def _job_for_validation(job_id: str) -> dict:
+    raw, error = _read_license_db()
+    if raw is None or error:
+        return {}
+    jobs = raw.get("jobs") if isinstance(raw.get("jobs"), dict) else {}
+    job = jobs.get(str(job_id or "").strip())
+    return job if isinstance(job, dict) else {}
+
+
+def package_acceptance(phone: dict, host: dict) -> dict:
+    """Usable only after both cryptid checks succeed. Slice totals do not decide this."""
+    phone_status = str((phone or {}).get("status") or "")
+    host_status = str((host or {}).get("status") or "")
+    if phone_status == "failed" or host_status == "failed":
+        return {
+            "usable": False,
+            "status": "not usable",
+            "detail": "A cryptid check found encrypted code or a failed plaintext check.",
+        }
+    if phone_status == "clean" and host_status == "clean":
+        return {
+            "usable": True,
+            "status": "usable",
+            "detail": "The unpacked tree and the uploaded IPA both passed cryptid checks.",
+        }
+    return {
+        "usable": False,
+        "status": "not established",
+        "detail": "Slice diagnostics describe decryption. Usability waits on both cryptid checks.",
+    }
+
+
+def validation_timeline(job_id: str) -> list[dict]:
+    """Recorded times for phone check, VPS upload, host check, and package acceptance."""
+    stages = [
+        {"id": "phone", "label": "Phone check", "at": ""},
+        {"id": "upload", "label": "VPS upload", "at": ""},
+        {"id": "host", "label": "Host check", "at": ""},
+        {"id": "accepted", "label": "Package accepted", "at": ""},
+    ]
+    job = _job_for_validation(job_id)
+    if not job:
+        return stages
+    phone_at = ""
+    upload_start = ""
+    upload_done = ""
+    host_at = ""
+    accepted_at = ""
+    for row in _history_rows(job):
+        message = str(row.get("message") or "").strip()
+        phase = str(row.get("phase") or "")
+        at = str(row.get("at") or "")
+        if not at:
+            continue
+        if message.startswith(("verify:", "verify failed:", "verify skipped:")):
+            phone_at = at
+        if message.startswith(("VPS fetching", "VPS grabbing")):
+            upload_start = at
+        if message.startswith(("Verifying uploaded IPA", "Assembling IPA")):
+            upload_done = at
+        if message.startswith("VPS fetched"):
+            upload_done = upload_done or at
+            host_at = at
+        if message.startswith("IPA ready"):
+            host_at = at
+            accepted_at = at
+        if message.startswith("Host verification failed") or phase == "verify_failed":
+            host_at = at
+        if message.startswith("uploaded · completed"):
+            accepted_at = at
+    meta = job.get("meta") if isinstance(job.get("meta"), dict) else {}
+    accepted = job.get("status") == "completed" and meta.get("artifactReady") is True
+    stages[0]["at"] = phone_at
+    stages[1]["at"] = upload_done or upload_start
+    stages[2]["at"] = host_at
+    stages[3]["at"] = accepted_at if accepted else ""
+    return stages
+
+
 def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
     token = _decrypt_log_token(log_id) or _log_token_for_app(app_id)
     path = _log_path_for_token(token)
@@ -5331,12 +5562,19 @@ def decrypt_diagnostics(app_id: str = "", log_id: str = "") -> tuple[int, dict]:
             title = line.split(":", 1)[1].strip()
         elif line.startswith("version:"):
             version = line.split(":", 1)[1].strip()
+    phone = parsed.get("phoneValidation") if isinstance(parsed.get("phoneValidation"), dict) else {}
+    job_id = _job_id_from_decrypt_log(text)
+    phone["checkedAt"] = _phone_checked_at(_job_for_validation(job_id))
+    host = host_ipa_validation(job_id)
     return 200, {
         "ok": True,
         "title": title,
         "version": version,
         "logId": path.stem,
         **parsed,
+        "hostValidation": host,
+        "acceptance": package_acceptance(phone, host),
+        "timeline": validation_timeline(job_id),
     }
 
 
