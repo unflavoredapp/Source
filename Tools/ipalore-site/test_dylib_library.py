@@ -63,6 +63,12 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn("loadUrl();", script)
         self.assertIn("/api/dylibs/inspect", script)
         self.assertIn("Open IPA", script)
+        self.assertIn("function renderGroups()", script)
+        self.assertIn('id="rail"', script)
+        self.assertIn("Filter apps...", script)
+        self.assertIn("openGroup = group.key", script)
+        self.assertIn("choose a repo", script)
+        self.assertIn("repo: inspectRepo", script)
 
     def test_reads_dylibs_from_inside_an_ipa(self) -> None:
         ipa = TMP_PATH / "sample.ipa"
@@ -103,6 +109,37 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertEqual(match["url"], "/dylibs/Sample%20App%20%28com.example.sample%29/Keep.dylib")
         self.assertEqual(app_server._dylib_library_file("Sample App (com.example.sample)/Keep.dylib"), stored)
         stored.unlink()
+        (library / folder_name / "app.json").unlink()
+        (library / folder_name).rmdir()
+
+    def test_same_app_keeps_each_repo_set_separate(self) -> None:
+        library = Path(os.environ["IPALORE_DYLIB_LIBRARY"])
+        folder_name = "Sample App (com.example.sample)"
+        for repo, name, payload in (
+            ("https://repo-one.example/repo.json", "One", b"one"),
+            ("https://repo-two.example/repo.json", "Two", b"two"),
+        ):
+            token = ("b" if name == "One" else "c") * 24
+            folder = Path(os.environ["IPALORE_DYLIB_INSPECT"]) / token
+            folder.mkdir(parents=True)
+            (folder / "download.ipa").write_bytes(b"ipa")
+            (folder / "Patch.dylib").write_bytes(payload)
+            app_server.DYLIB_INSPECT_DIR = Path(os.environ["IPALORE_DYLIB_INSPECT"])
+            result = app_server.add_inspected_dylibs(
+                token, ["Patch.dylib"], "Sample App", "com.example.sample", repo, name
+            )
+            self.assertTrue(result["set"])
+        sets = app_server.acquired_dylib_sets_for_app("Sample App", "com.example.sample")
+        self.assertEqual(sorted(row["name"] for row in sets), ["One", "Two"])
+        manifest = app_server.dylib_library_manifest()
+        repos = sorted({row["repoName"] for row in manifest["dylibs"] if row.get("bundleId") == "com.example.sample"})
+        self.assertEqual(repos, ["One", "Two"])
+        for row in sets:
+            for path in row["dylibs"]:
+                path.unlink()
+            set_dir = path.parent
+            (set_dir / "set.json").unlink()
+            set_dir.rmdir()
         (library / folder_name / "app.json").unlink()
         (library / folder_name).rmdir()
 

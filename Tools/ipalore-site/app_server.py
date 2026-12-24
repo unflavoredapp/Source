@@ -5507,11 +5507,13 @@ def _dylib_library_file(name: str) -> Path | None:
     if not raw or raw.startswith("/") or raw in (".", ".."):
         return None
     parts = [part for part in raw.split("/") if part]
-    if not parts or len(parts) > 2 or any(part in (".", "..") for part in parts):
+    if not parts or len(parts) > 3 or any(part in (".", "..") for part in parts):
         return None
     if not parts[-1].lower().endswith(".dylib"):
         return None
-    folders = (DYLIB_LIBRARY_DIR,) if len(parts) == 2 else (DYLIB_LIBRARY_DIR, PATCH_HELP_DIR)
+    if len(parts) == 3 and not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", parts[1]):
+        return None
+    folders = (DYLIB_LIBRARY_DIR,) if len(parts) >= 2 else (DYLIB_LIBRARY_DIR, PATCH_HELP_DIR)
     for folder in folders:
         path = folder.joinpath(*parts).resolve()
         try:
@@ -5659,7 +5661,32 @@ def discard_inspected_ipa(token: str) -> None:
         shutil.rmtree(path)
 
 
-def add_inspected_dylibs(token: str, names: list, app_name: str = "", bundle_id: str = "") -> dict:
+def _repo_set_id(repo: str) -> str:
+    raw = str(repo or "").strip()
+    if not raw:
+        return ""
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _repo_label(repo: str, name: str = "") -> str:
+    label = str(name or "").strip()
+    if label:
+        return label
+    raw = str(repo or "").strip()
+    if not raw:
+        return "Saved library"
+    host = urllib.parse.urlparse(raw).hostname or raw
+    return host
+
+
+def add_inspected_dylibs(
+    token: str,
+    names: list,
+    app_name: str = "",
+    bundle_id: str = "",
+    repo: str = "",
+    repo_name: str = "",
+) -> dict:
     dest_dir = _inspect_dir(token)
     if dest_dir is None:
         raise ValueError("That downloaded app is no longer available.")
@@ -5680,19 +5707,31 @@ def add_inspected_dylibs(token: str, names: list, app_name: str = "", bundle_id:
         json.dumps({"name": str(app_name or "").strip() or "App", "bundleId": str(bundle_id or "").strip()}, indent=2) + "\n",
         encoding="utf-8",
     )
+    set_id = _repo_set_id(repo)
+    dest_dir = folder / set_id if set_id else folder
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if set_id:
+        (dest_dir / "set.json").write_text(
+            json.dumps({
+                "repo": str(repo or "").strip(),
+                "name": _repo_label(repo, repo_name),
+            }, indent=2) + "\n",
+            encoding="utf-8",
+        )
     added = []
     for source in chosen:
         target_name = source.name
-        target = folder / target_name
+        target = dest_dir / target_name
         n = 2
         while target.exists():
             target_name = f"{source.name[:-6]}-{n}.dylib"
-            target = folder / target_name
+            target = dest_dir / target_name
             n += 1
         shutil.copyfile(source, target)
-        added.append(f"{folder_name}/{target_name}")
+        rel = f"{folder_name}/{set_id}/{target_name}" if set_id else f"{folder_name}/{target_name}"
+        added.append(rel)
     discard_inspected_ipa(token)
-    return {"added": added, "count": len(added), "deleted": True, "folder": folder_name}
+    return {"added": added, "count": len(added), "deleted": True, "folder": folder_name, "set": set_id}
 
 
 def extracted_dylib_file(token: str, name: str) -> Path | None:
@@ -5729,29 +5768,77 @@ def _folder_identity(folder: Path) -> tuple[str, str]:
     return name, bundle
 
 
-def acquired_dylibs_for_app(title: str, bundle_id: str) -> list[Path]:
+def _folder_matches_app(folder: Path, title: str, bundle_id: str) -> bool:
+    folder_name, folder_bundle = _folder_identity(folder)
     want_title = str(title or "").strip().lower()
     want_bundle = str(bundle_id or "").strip().lower()
-    if not want_title and not want_bundle:
+    if want_bundle and folder_bundle.lower() == want_bundle:
+        return True
+    if want_title and folder_name.lower() == want_title:
+        return True
+    return False
+
+
+def _dylib_files(folder: Path) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    return [
+        child
+        for child in sorted(folder.iterdir(), key=lambda item: item.name.lower())
+        if child.is_file() and child.name.lower().endswith(".dylib")
+    ]
+
+
+def acquired_dylib_sets_for_app(title: str, bundle_id: str) -> list[dict]:
+    if not str(title or "").strip() and not str(bundle_id or "").strip():
         return []
     if not DYLIB_LIBRARY_DIR.is_dir():
         return []
+    sets: list[dict] = []
+    for folder in sorted(DYLIB_LIBRARY_DIR.iterdir(), key=lambda item: item.name.lower()):
+        if not folder.is_dir() or not _folder_matches_app(folder, title, bundle_id):
+            continue
+        legacy = _dylib_files(folder)
+        if legacy:
+            sets.append({
+                "id": "saved",
+                "repo": "",
+                "name": "Saved library",
+                "dylibs": legacy,
+            })
+        for child in sorted(folder.iterdir(), key=lambda item: item.name.lower()):
+            if not child.is_dir():
+                continue
+            files = _dylib_files(child)
+            if not files:
+                continue
+            meta = {}
+            meta_path = child / "set.json"
+            if meta_path.is_file():
+                try:
+                    loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        meta = loaded
+                except (OSError, json.JSONDecodeError):
+                    meta = {}
+            repo = str(meta.get("repo") or "")
+            sets.append({
+                "id": child.name,
+                "repo": repo,
+                "name": _repo_label(repo, str(meta.get("name") or "")),
+                "dylibs": files,
+            })
+    return sets
+
+
+def acquired_dylibs_for_app(title: str, bundle_id: str, repo_set: str = "") -> list[Path]:
+    sets = acquired_dylib_sets_for_app(title, bundle_id)
+    if repo_set:
+        sets = [row for row in sets if row["id"] == repo_set]
     found: list[Path] = []
     seen: set[str] = set()
-    for folder in sorted(DYLIB_LIBRARY_DIR.iterdir(), key=lambda item: item.name.lower()):
-        if not folder.is_dir():
-            continue
-        folder_name, folder_bundle = _folder_identity(folder)
-        matched = False
-        if want_bundle and folder_bundle.lower() == want_bundle:
-            matched = True
-        elif want_title and folder_name.lower() == want_title:
-            matched = True
-        if not matched:
-            continue
-        for child in sorted(folder.iterdir(), key=lambda item: item.name.lower()):
-            if not child.is_file() or not child.name.lower().endswith(".dylib"):
-                continue
+    for row in sets:
+        for child in row["dylibs"]:
             key = child.name.lower()
             if key in seen:
                 continue
@@ -5763,14 +5850,26 @@ def acquired_dylibs_for_app(title: str, bundle_id: str) -> list[Path]:
 def dylib_library_manifest() -> dict:
     rows = []
 
-    def add_row(path: Path, folder_name: str = "", app_name: str = "", bundle_id: str = "") -> None:
+    def add_row(
+        path: Path,
+        folder_name: str = "",
+        app_name: str = "",
+        bundle_id: str = "",
+        repo: str = "",
+        repo_name: str = "",
+        set_id: str = "",
+    ) -> None:
         data = path.read_bytes()
-        rel = f"{folder_name}/{path.name}" if folder_name else path.name
+        parts = [part for part in (folder_name, set_id, path.name) if part]
+        rel = "/".join(parts) if parts else path.name
         rows.append({
             "name": path.name,
             "folder": folder_name,
             "app": app_name,
             "bundleId": bundle_id,
+            "repo": repo,
+            "repoName": _repo_label(repo, repo_name) if (repo or repo_name or set_id) else "",
+            "set": set_id or ("saved" if folder_name else ""),
             "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
             "url": "/dylibs/" + "/".join(urllib.parse.quote(part) for part in rel.split("/")),
@@ -5790,9 +5889,31 @@ def dylib_library_manifest() -> dict:
                             meta = loaded
                     except (OSError, json.JSONDecodeError):
                         meta = {}
+                app_name = str(meta.get("name") or "")
+                bundle_id = str(meta.get("bundleId") or "")
                 for child in sorted(path.iterdir(), key=lambda item: item.name.lower()):
                     if child.is_file() and child.name.lower().endswith(".dylib"):
-                        add_row(child, path.name, str(meta.get("name") or ""), str(meta.get("bundleId") or ""))
+                        add_row(child, path.name, app_name, bundle_id)
+                    elif child.is_dir():
+                        set_meta = {}
+                        set_path = child / "set.json"
+                        if set_path.is_file():
+                            try:
+                                loaded = json.loads(set_path.read_text(encoding="utf-8"))
+                                if isinstance(loaded, dict):
+                                    set_meta = loaded
+                            except (OSError, json.JSONDecodeError):
+                                set_meta = {}
+                        for nested in _dylib_files(child):
+                            add_row(
+                                nested,
+                                path.name,
+                                app_name,
+                                bundle_id,
+                                str(set_meta.get("repo") or ""),
+                                str(set_meta.get("name") or ""),
+                                child.name,
+                            )
     if PATCH_HELP_DIR.is_dir():
         for path in sorted(PATCH_HELP_DIR.iterdir(), key=lambda item: item.name.lower()):
             if path.is_file() and path.name.lower().endswith(".dylib"):
@@ -5877,7 +5998,7 @@ def patch_app_version(app_id: str, version: str, platform: str = "iphone") -> tu
     }
 
 
-def tweak_app_version(app_id: str, version: str, platform: str = "iphone") -> tuple:
+def tweak_app_version(app_id: str, version: str, platform: str = "iphone", repo_set: str = "") -> tuple:
     app = _library_row(app_id)
     if not app:
         return 404, {"error": "That IPA is not in the library."}
@@ -5899,7 +6020,24 @@ def tweak_app_version(app_id: str, version: str, platform: str = "iphone") -> tu
         return 404, {"error": "The decrypted IPA file is missing."}
     title = str(app.get("title") or "App").strip() or "App"
     bundle_id = str(app.get("bundleId") or "").strip()
-    dylibs = acquired_dylibs_for_app(title, bundle_id)
+    sets = acquired_dylib_sets_for_app(title, bundle_id)
+    if not sets:
+        return 404, {"error": "No acquired dylibs for this app name or bundle ID."}
+    repo_set = str(repo_set or "").strip()
+    if len(sets) > 1 and not repo_set:
+        return 409, {
+            "error": "Choose a repo set.",
+            "sets": [
+                {
+                    "id": row["id"],
+                    "name": row["name"],
+                    "repo": row["repo"],
+                    "dylibs": [path.name for path in row["dylibs"]],
+                }
+                for row in sets
+            ],
+        }
+    dylibs = acquired_dylibs_for_app(title, bundle_id, repo_set if len(sets) > 1 else "")
     if not dylibs:
         return 404, {"error": "No acquired dylibs for this app name or bundle ID."}
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{title}_v{row.get('versionString') or version}").strip("_") or "app"
@@ -6342,6 +6480,8 @@ class Handler(BaseHTTPRequestHandler):
                 names,
                 str(body.get("app") or ""),
                 str(body.get("bundleId") or ""),
+                str(body.get("repo") or ""),
+                str(body.get("repoName") or ""),
             )
             except ValueError as exc:
                 return self._json(400, {"error": str(exc)})
@@ -6398,6 +6538,7 @@ class Handler(BaseHTTPRequestHandler):
                 str(body.get("id") or ""),
                 str(body.get("version") or ""),
                 str(body.get("platform") or "iphone"),
+                str(body.get("set") or ""),
             )
             return self._json(status, payload)
         if path in ("/api/guest/app-version", "/api/guest/request"):
