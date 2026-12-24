@@ -523,7 +523,21 @@ button, input { font: inherit; }
   overflow-wrap: anywhere;
 }
 @media (max-width: 759px) {
-  .who h1,
+  .banner-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .who { flex: 1 1 100%; }
+  .banner-side {
+    width: 100%;
+    margin: 8px 0 0;
+  }
+  .who h1 {
+    font-size: 20px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .who .bundle-id,
   .who p {
     white-space: nowrap;
