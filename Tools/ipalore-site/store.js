@@ -454,7 +454,7 @@
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
             "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
             "<div class=\"patch-actions\">" +
-              "<button class=\"patch-icon\" id=\"tweakAsk\" type=\"button\">" + uiIcon("sparkle") + "<span>Tweak it</span></button>" +
+              "<button class=\"patch-icon\" id=\"tweakAsk\" type=\"button\" aria-haspopup=\"dialog\">" + uiIcon("sparkle") + "<span>Tweak it</span></button>" +
               "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\">" + uiIcon("patch-mark") + "<span>Need a Patch?</span></button>" +
             "</div>" +
           "</div>" +
@@ -801,11 +801,48 @@
     });
   }
 
+  function closeTweakModal() {
+    var open = document.querySelector(".tweak-modal");
+    if (open) open.remove();
+    document.body.classList.remove("tweak-lock");
+    document.removeEventListener("keydown", onTweakModalKey);
+  }
+
+  function onTweakModalKey(event) {
+    if (event.key === "Escape") closeTweakModal();
+  }
+
+  function openTweakModal() {
+    closeTweakModal();
+    var modal = document.createElement("div");
+    modal.className = "tweak-modal";
+    modal.id = "tweakModal";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "tweakTitle");
+    modal.innerHTML =
+      "<div class=\"tweak-sheet\">" +
+        "<div class=\"tweak-sheet-head\">" +
+          "<h2 id=\"tweakTitle\">Tweak it</h2>" +
+          "<button type=\"button\" class=\"tweak-close\" aria-label=\"Close\">Close</button>" +
+        "</div>" +
+        "<div class=\"patch-card tweak-card\" id=\"tweakCard\"></div>" +
+      "</div>";
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal || (event.target && event.target.classList.contains("tweak-close"))) closeTweakModal();
+    });
+    document.body.appendChild(modal);
+    document.body.classList.add("tweak-lock");
+    document.addEventListener("keydown", onTweakModalKey);
+    var close = modal.querySelector(".tweak-close");
+    if (close) close.focus();
+    return $("tweakCard");
+  }
+
   function requestTweak(app) {
-    var card = $("patchCard");
+    var card = openTweakModal();
     var row = selectedVersion();
     if (!card) return;
-    card.hidden = false;
     if (!row && appVersionState.versions.length) {
       patchNotice(card, "Pick a version first", "Choose the version you want to tweak from the version list.");
       return;

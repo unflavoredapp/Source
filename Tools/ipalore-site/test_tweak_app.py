@@ -73,15 +73,21 @@ class TweakAppTest(unittest.TestCase):
             zout.writestr("Payload/App.app/Info.plist", info)
             zout.writestr("Payload/App.app/App", _macho_with_slack())
 
-    def test_page_puts_tweak_it_under_need_a_patch(self) -> None:
+    def test_page_opens_tweak_it_in_a_popup(self) -> None:
         script = Path(__file__).with_name("store.js").read_text(encoding="utf-8")
-        patch_at = script.index('id=\\"patchAsk\\"')
-        tweak_at = script.index('id=\\"tweakAsk\\"')
-        self.assertLess(patch_at, tweak_at)
-        self.assertIn(">Tweak it</button>", script)
+        css = Path(__file__).with_name("store.css").read_text(encoding="utf-8")
+        self.assertIn('id=\\"tweakAsk\\"', script)
+        self.assertIn("<span>Tweak it</span>", script)
+        self.assertIn("openTweakModal", script)
+        self.assertIn('modal.className = "tweak-modal"', script)
+        self.assertIn('id=\\"tweakCard\\"', script)
         self.assertIn("/api/app/tweak", script)
         self.assertIn("Choose a repo set", script)
         self.assertIn("Download tweaked IPA", script)
+        self.assertIn(".tweak-modal", css)
+        tweak_fn = script.split("function requestTweak(app)", 1)[1].split("function paintVersionAction", 1)[0]
+        self.assertIn("openTweakModal()", tweak_fn)
+        self.assertNotIn('$("patchCard")', tweak_fn)
 
     def test_matches_acquired_dylibs_by_bundle_id_or_app_name(self) -> None:
         by_bundle = app_server.acquired_dylibs_for_app("Audiomack - Play Music Offline", "com.audiomack.iphone")
