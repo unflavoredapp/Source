@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -69,6 +70,43 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn("openGroup = group.key", script)
         self.assertIn("choose a repo", script)
         self.assertIn("repo: inspectRepo", script)
+        self.assertIn("function dylibCategory(item)", script)
+        self.assertIn("function renderCategorizedFiles(rows)", script)
+        self.assertIn("const q = openGroup ? '' : $('filter').value.toLowerCase();", script)
+        self.assertIn('id="cats"', script)
+        self.assertIn("Appearance", script)
+        self.assertIn("Helpers", script)
+
+    def test_spotify_files_sort_into_name_categories(self) -> None:
+        script = Path(__file__).with_name("dylib-library.js").read_text(encoding="utf-8")
+        start = script.index("const CATEGORY_ORDER")
+        end = script.index("function fileHaystack")
+        program = (
+            script[start:end]
+            + """
+const rows = [
+  {name: 'Shaders.dylib'},
+  {name: 'SpotifyAudioProbe.dylib'},
+  {name: 'spotifyglass.dylib'},
+  {name: 'SpotifyGlassAppGroups.dylib'},
+  {name: 'CrashFix.dylib'},
+  {name: 'zMENU.dylib'},
+  {name: 'FairDumpPatch 2.dylib'},
+  {name: 'Custom.dylib', category: 'Widgets'}
+];
+const mapped = Object.fromEntries(rows.map(row => [row.name, dylibCategory(row)]));
+if (mapped['Shaders.dylib'] !== 'Appearance') throw new Error(JSON.stringify(mapped));
+if (mapped['spotifyglass.dylib'] !== 'Appearance') throw new Error(JSON.stringify(mapped));
+if (mapped['SpotifyAudioProbe.dylib'] !== 'Audio') throw new Error(JSON.stringify(mapped));
+if (mapped['SpotifyGlassAppGroups.dylib'] !== 'Helpers') throw new Error(JSON.stringify(mapped));
+if (mapped['CrashFix.dylib'] !== 'Fixes') throw new Error(JSON.stringify(mapped));
+if (mapped['zMENU.dylib'] !== 'Interface') throw new Error(JSON.stringify(mapped));
+if (mapped['FairDumpPatch 2.dylib'] !== 'Other') throw new Error(JSON.stringify(mapped));
+if (mapped['Custom.dylib'] !== 'Widgets') throw new Error(JSON.stringify(mapped));
+"""
+        )
+        result = subprocess.run(["node", "-e", program], check=False, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
     def test_reads_dylibs_from_inside_an_ipa(self) -> None:
         ipa = TMP_PATH / "sample.ipa"

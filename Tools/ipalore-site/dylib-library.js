@@ -18,6 +18,11 @@ body{font:16px -apple-system,system-ui,sans-serif;background:#121212;color:#eee;
   #rail{position:fixed;right:2px;top:46%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;z-index:2;touch-action:none;padding:6px 0}
   #rail button{padding:0;width:28px;min-height:22px;border-radius:6px;background:transparent;color:#5289f5;font-size:14px;font-weight:700;line-height:22px}
   body.grouped{padding-right:36px}
+  #cats{display:flex;gap:8px;overflow-x:auto;margin-top:12px;padding-bottom:2px}
+  #cats[hidden]{display:none}
+  #cats button{padding:8px 14px;background:#2a2a2c;color:#eee;white-space:nowrap}
+  #cats button.on{background:#5289f5;color:#fff}
+  .cat{margin:18px 0 0;color:#999;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
 </style>`);
 document.body.insertAdjacentHTML('beforeend', `
 <h1>Dylib library</h1>
@@ -31,6 +36,7 @@ document.body.insertAdjacentHTML('beforeend', `
 <p id="status"></p>
 <button id="back" type="button" hidden>Apps</button>
 <input id="filter" placeholder="Filter apps..." style="width:100%;box-sizing:border-box">
+<div id="cats" hidden></div>
 <div id="list"></div>
 <div id="rail" hidden></div>
 <button id="add" type="button" hidden>Add checked to library</button>
@@ -44,8 +50,18 @@ let inspectId = '';
 let inspectApp = null;
 let openGroup = '';
 let openSet = '';
+let openCategory = '';
 let inspectRepo = '';
 let inspectRepoName = '';
+const CATEGORY_ORDER = ['Appearance', 'Audio', 'Video', 'Interface', 'Fixes', 'Helpers', 'Other'];
+const CATEGORY_RULES = [
+  ['Helpers', ['appgroups', 'appgroup', 'inject', 'loader', 'substrate', 'substitute', 'ellekit', 'helper', 'support', 'plugin']],
+  ['Fixes', ['crashfix', 'crash', 'hotfix']],
+  ['Audio', ['audio', 'sound', 'music', 'equalizer', 'volume']],
+  ['Video', ['video', 'subtitle', 'caption']],
+  ['Appearance', ['shader', 'glass', 'theme', 'blur', 'liquid', 'font', 'icon']],
+  ['Interface', ['menu', 'settings', 'setting']]
+];
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -90,8 +106,96 @@ function repoSetName(item) {
   return String(item.repoName || item.repo || 'Saved library');
 }
 
+function dylibWords(name) {
+  return String(name || '')
+    .replace(/\.dylib$/i, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[^A-Za-z0-9]+/g, ' ')
+    .toLowerCase()
+    .trim();
+}
+
+function dylibCategory(item) {
+  const explicit = String(item && item.category || '').trim();
+  if (explicit) return explicit;
+  const text = dylibWords(item && item.name);
+  const compact = text.replace(/ /g, '');
+  for (const [category, keys] of CATEGORY_RULES) {
+    if (keys.some(key => compact.includes(key) || text.split(' ').includes(key))) return category;
+  }
+  return 'Other';
+}
+
+function categoryRank(name) {
+  if (name === 'Other') return 1000;
+  const index = CATEGORY_ORDER.indexOf(name);
+  return index >= 0 ? index : 500;
+}
+
+function fileHaystack(item) {
+  return `${item.name} ${item.folder || ''} ${item.bundleId || ''} ${dylibCategory(item)}`.toLowerCase();
+}
+
+function categorySections(rows) {
+  const map = new Map();
+  rows.forEach(item => {
+    const category = dylibCategory(item);
+    if (!map.has(category)) map.set(category, []);
+    map.get(category).push(item);
+  });
+  return [...map.entries()]
+    .map(([category, sectionRows]) => ({
+      category,
+      rows: sectionRows.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    }))
+    .sort((a, b) => categoryRank(a.category) - categoryRank(b.category) || a.category.localeCompare(b.category));
+}
+
+function renderCategoryChips(rows) {
+  const cats = $('cats');
+  const names = [];
+  rows.forEach(item => {
+    const category = dylibCategory(item);
+    if (!names.includes(category)) names.push(category);
+  });
+  names.sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b));
+  if (openCategory && !names.includes(openCategory)) openCategory = '';
+  const show = names.length > 1;
+  cats.hidden = !show;
+  if (!show) {
+    cats.replaceChildren();
+    return;
+  }
+  cats.replaceChildren(...['All', ...names].map(name => {
+    const button = el('button', name);
+    button.type = 'button';
+    const active = name === 'All' ? !openCategory : openCategory === name;
+    if (active) button.className = 'on';
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    button.addEventListener('click', () => {
+      openCategory = name === 'All' ? '' : name;
+      render();
+    });
+    return button;
+  }));
+}
+
+function renderCategorizedFiles(rows) {
+  renderCategoryChips(rows);
+  const visible = openCategory ? rows.filter(item => dylibCategory(item) === openCategory) : rows;
+  const nodes = [];
+  categorySections(visible).forEach(section => {
+    nodes.push(el('div', section.category, 'cat'));
+    section.rows.forEach(item => nodes.push(dylibCard(item)));
+  });
+  if (!nodes.length) nodes.push(el('p', 'No files match that filter.', 'meta'));
+  $('list').replaceChildren(...nodes);
+}
+
 function groups() {
-  const q = $('filter').value.toLowerCase();
+  // Inside an app, the same box filters files. Keep every row so a category
+  // query such as "helpers" still finds the open group.
+  const q = openGroup ? '' : $('filter').value.toLowerCase();
   const map = new Map();
   items.forEach(item => {
     if (item.kind === 'app' || item.pick) return;
@@ -144,6 +248,9 @@ function renderRail(list) {
 function renderGroups() {
   const list = groups();
   $('back').hidden = true;
+  $('cats').hidden = true;
+  $('cats').replaceChildren();
+  openCategory = '';
   $('filter').placeholder = 'Filter apps...';
   $('status').textContent = list.length === 1 ? '1 app' : `${list.length} apps`;
   $('list').replaceChildren(...list.map(group => {
@@ -157,6 +264,7 @@ function renderGroups() {
     button.addEventListener('click', () => {
       openGroup = group.key;
       openSet = '';
+      openCategory = '';
       $('filter').value = '';
       render();
     });
@@ -172,6 +280,9 @@ function renderGroupFiles() {
   $('back').hidden = false;
   renderRail([]);
   if (sets.length > 1 && !openSet) {
+    $('cats').hidden = true;
+    $('cats').replaceChildren();
+    openCategory = '';
     $('filter').placeholder = 'Filter repos...';
     $('status').textContent = `${group.name} · choose a repo`;
     $('list').replaceChildren(...sets
@@ -185,6 +296,7 @@ function renderGroupFiles() {
         );
         button.addEventListener('click', () => {
           openSet = set.key;
+          openCategory = '';
           $('filter').value = '';
           render();
         });
@@ -195,8 +307,8 @@ function renderGroupFiles() {
   const chosen = sets.find(set => set.key === openSet) || sets[0] || { name: group.name, rows: group.rows };
   $('filter').placeholder = 'Filter files...';
   $('status').textContent = sets.length > 1 ? `${group.name} · ${chosen.name}` : group.name;
-  const rows = chosen.rows.filter(i => `${i.name} ${i.folder || ''}`.toLowerCase().includes(q));
-  $('list').replaceChildren(...rows.map(dylibCard));
+  const rows = chosen.rows.filter(i => fileHaystack(i).includes(q));
+  renderCategorizedFiles(rows);
 }
 
 function dylibCard(i) {
@@ -206,7 +318,7 @@ function dylibCard(i) {
   const body = el('div', '');
   body.append(
     el('strong', i.name),
-    el('div', `${groupName(i)} · ${i.version} · ${(i.size / 1024).toFixed(0)} KB`, 'meta'),
+    el('div', `${groupName(i)} · ${dylibCategory(i)} · ${i.version} · ${(i.size / 1024).toFixed(0)} KB`, 'meta'),
     el('div', i.digest, 'meta'),
     link
   );
@@ -234,11 +346,14 @@ function render() {
   $('filter').placeholder = view === 'apps' ? 'Filter apps...' : 'Filter files...';
   renderRail([]);
   const q = $('filter').value.toLowerCase();
-  $('list').replaceChildren(...items
-    .filter(i => `${i.name} ${i.folder || ''} ${i.bundleId || ''}`.toLowerCase().includes(q))
-    .map(i => {
-      const card = el('div', '', 'card');
-      if (i.kind === 'app') {
+  if (view === 'apps') {
+    $('cats').hidden = true;
+    $('cats').replaceChildren();
+    openCategory = '';
+    $('list').replaceChildren(...items
+      .filter(i => `${i.name} ${i.folder || ''} ${i.bundleId || ''}`.toLowerCase().includes(q))
+      .map(i => {
+        const card = el('div', '', 'card');
         const open = el('button', 'Open IPA', 'open');
         open.type = 'button';
         open.addEventListener('click', () => openApp(i));
@@ -248,29 +363,42 @@ function render() {
           open
         );
         return card;
-      }
+      }));
+    return;
+  }
+  const rows = items.filter(i => fileHaystack(i).includes(q) || `${i.license || ''}`.toLowerCase().includes(q));
+  renderCategoryChips(rows);
+  const visible = openCategory ? rows.filter(item => dylibCategory(item) === openCategory) : rows;
+  const nodes = [];
+  categorySections(visible).forEach(section => {
+    nodes.push(el('div', section.category, 'cat'));
+    section.rows.forEach(item => {
+      const card = el('div', '', 'card');
       const link = el('a', 'Download', 'dl');
-      link.href = i.url;
+      link.href = item.url;
       const body = el('div', '');
       body.append(
-        el('strong', i.name),
-        el('div', `${i.folder || i.license} · ${i.version} · ${(i.size / 1024).toFixed(0)} KB`, 'meta'),
-        el('div', i.digest, 'meta'),
+        el('strong', item.name),
+        el('div', `${item.folder || item.license} · ${dylibCategory(item)} · ${item.version} · ${(item.size / 1024).toFixed(0)} KB`, 'meta'),
+        el('div', item.digest, 'meta'),
         link
       );
-      if (i.pick) {
+      if (item.pick) {
         const row = el('div', '', 'pick');
         const box = document.createElement('input');
         box.type = 'checkbox';
-        box.checked = !!i.checked;
-        box.addEventListener('change', () => { i.checked = box.checked; });
+        box.checked = !!item.checked;
+        box.addEventListener('change', () => { item.checked = box.checked; });
         row.append(box, body);
         card.append(row);
       } else {
         card.append(body);
       }
-      return card;
-    }));
+      nodes.push(card);
+    });
+  });
+  if (!nodes.length) nodes.push(el('p', 'No files match that filter.', 'meta'));
+  $('list').replaceChildren(...nodes);
 }
 
 function entryUrl(row) {
@@ -385,6 +513,7 @@ function show(data, src, sameSiteOnly) {
       repo: row.repo || '',
       repoName: row.repoName || '',
       set: row.set || '',
+      category: row.category || '',
       digest: row.sha256 || 'No checksum available',
       kind: 'dylib',
       url: url.href
@@ -393,6 +522,7 @@ function show(data, src, sameSiteOnly) {
   inspectId = '';
   openGroup = '';
   openSet = '';
+  openCategory = '';
   $('add').hidden = true;
   if (dylibs.length) {
     view = 'dylibs';
@@ -469,6 +599,7 @@ $('filter').addEventListener('input', render);
 $('back').addEventListener('click', () => {
   if (openSet) openSet = '';
   else openGroup = '';
+  openCategory = '';
   $('filter').value = '';
   render();
 });
