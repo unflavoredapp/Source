@@ -843,6 +843,7 @@
       card.innerHTML = "<div class=\"tweak-sets\" id=\"tweakSets\"></div>";
       var box = $("tweakSets");
       (sets || []).forEach(function (set) {
+        if (openSet && openSet !== set.id) return;
         var wrap = document.createElement("div");
         wrap.className = "tweak-set-wrap";
         var button = document.createElement("button");

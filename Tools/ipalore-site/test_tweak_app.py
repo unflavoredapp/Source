@@ -85,6 +85,7 @@ class TweakAppTest(unittest.TestCase):
         self.assertIn("tweak-drop", script)
         self.assertIn("checkbox", script)
         self.assertIn("set.name", script)
+        self.assertIn("if (openSet && openSet !== set.id) return;", script)
         self.assertIn(".tweak-set-art", css)
         self.assertIn(".patch-card img.tweak-set-icon", css)
         self.assertIn(".tweak-panel", css)
