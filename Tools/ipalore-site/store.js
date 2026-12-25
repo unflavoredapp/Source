@@ -804,6 +804,7 @@
   function showTweakCard(card) {
     card.hidden = false;
     card.classList.remove("tweak-panel");
+    card.classList.remove("tweak-result");
     if (card.scrollIntoView) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
@@ -883,7 +884,10 @@
               if (go) go.disabled = !selectedNames(set).length;
             });
             rowLabel.appendChild(check);
-            rowLabel.appendChild(document.createTextNode(name));
+            String(name).split(".").forEach(function (part, index) {
+              if (index) rowLabel.appendChild(document.createElement("wbr"));
+              rowLabel.appendChild(document.createTextNode((index ? "." : "") + part));
+            });
             drop.appendChild(rowLabel);
           });
           var go = document.createElement("button");
@@ -899,6 +903,7 @@
         }
         box.appendChild(wrap);
       });
+      if (card.scrollIntoView) card.scrollIntoView({ block: "center", behavior: "smooth" });
     }
 
     function selectedNames(set) {
@@ -909,6 +914,7 @@
 
     function showResult(version, set, names) {
       showTweakCard(card);
+      card.classList.add("tweak-result");
       card.innerHTML =
         "<img src=\"" + esc(icon) + "\" alt=\"\">" +
         "<div><strong>" + esc(app.title || "App") + "</strong>" +
