@@ -73,29 +73,24 @@ class TweakAppTest(unittest.TestCase):
             zout.writestr("Payload/App.app/Info.plist", info)
             zout.writestr("Payload/App.app/App", _macho_with_slack())
 
-    def test_page_opens_tweak_it_in_a_half_sheet(self) -> None:
+    def test_page_shows_tweak_sets_in_the_side_card(self) -> None:
         script = Path(__file__).with_name("store.js").read_text(encoding="utf-8")
         css = Path(__file__).with_name("store.css").read_text(encoding="utf-8")
         self.assertIn('id=\\"tweakAsk\\"', script)
         self.assertIn("<span>Tweak it</span>", script)
-        self.assertIn("openTweakModal", script)
-        self.assertIn('modal.className = "tweak-modal"', script)
-        self.assertIn('id=\\"tweakCard\\"', script)
         self.assertIn("/api/app/tweak", script)
-        self.assertIn("Choose a repo set", script)
+        self.assertIn("Tweak selected", script)
         self.assertIn("Download tweaked IPA", script)
         self.assertIn("tweak-set-icon", script)
-        self.assertIn("tweak-set-art", script)
+        self.assertIn("tweak-drop", script)
+        self.assertIn("checkbox", script)
         self.assertIn("set.name", script)
         self.assertIn(".tweak-set-art", css)
         self.assertIn(".patch-card img.tweak-set-icon", css)
-        self.assertIn(".tweak-modal", css)
-        self.assertIn("is-open", script)
-        self.assertIn("50dvh", css)
-        self.assertIn("translateY(100%)", css)
+        self.assertIn(".tweak-panel", css)
+        self.assertNotIn("openTweakModal", script)
         tweak_fn = script.split("function requestTweak(app)", 1)[1].split("function paintVersionAction", 1)[0]
-        self.assertIn("openTweakModal()", tweak_fn)
-        self.assertNotIn('$("patchCard")', tweak_fn)
+        self.assertIn('$("patchCard")', tweak_fn)
 
     def test_matches_acquired_dylibs_by_bundle_id_or_app_name(self) -> None:
         by_bundle = app_server.acquired_dylibs_for_app("Audiomack - Play Music Offline", "com.audiomack.iphone")
@@ -128,6 +123,27 @@ class TweakAppTest(unittest.TestCase):
             self.assertEqual(zin.read("Payload/App.app/Frameworks/PREMiUM.dylib"), b"premium")
             self.assertNotIn("Payload/App.app/Frameworks/Skip.dylib", zin.namelist())
 
+    def test_tweak_can_keep_only_the_marked_dylibs(self) -> None:
+        versions = {
+            "versions": [{
+                "versionString": "8.12.1",
+                "versionId": "cur",
+                "decrypted": True,
+                "file": "/files/audiomack.ipa",
+                "icon": APP["icon"],
+            }]
+        }
+        with mock.patch.object(app_server, "_library_row", return_value=APP), mock.patch.object(
+            app_server, "app_versions_payload", return_value=(200, versions)
+        ):
+            status, payload = app_server.tweak_app_version("job_audio", "8.12.1", selected=["PREMiUM.dylib"])
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["dylibs"], ["PREMiUM.dylib"])
+        dest = self.files / "Audiomack_-_Play_Music_Offline_v8.12.1-tweaked.ipa"
+        with zipfile.ZipFile(dest) as zin:
+            self.assertEqual(zin.read("Payload/App.app/Frameworks/PREMiUM.dylib"), b"premium")
+            self.assertNotIn("Payload/App.app/Frameworks/CrashFix.dylib", zin.namelist())
+
     def test_tweak_asks_which_repo_set_to_use(self) -> None:
         folder = self.library / "AudioMack (com.audiomack.iphone)"
         for set_id, name, payload in (("aaaa1111bbbb2222", "Repo One", b"one"), ("cccc3333dddd4444", "Repo Two", b"two")):
@@ -153,7 +169,15 @@ class TweakAppTest(unittest.TestCase):
             self.assertEqual(sorted(row["repoName"] for row in payload["sets"]), ["Repo One", "Repo Two", "Saved library"])
             self.assertEqual(len({row["id"] for row in payload["sets"]}), 3)
             self.assertTrue(all("icon" in row for row in payload["sets"]))
-            status, payload = app_server.tweak_app_version("job_audio", "8.12.1", repo_set="AudioMack (com.audiomack.iphone)/aaaa1111bbbb2222")
+            status, payload = app_server.tweak_app_version("job_audio", "8.12.1", list_only=True)
+            self.assertEqual(status, 200)
+            self.assertEqual(len(payload["sets"]), 3)
+            status, payload = app_server.tweak_app_version(
+                "job_audio",
+                "8.12.1",
+                repo_set="AudioMack (com.audiomack.iphone)/aaaa1111bbbb2222",
+                selected=["Repo.dylib"],
+            )
         self.assertEqual(status, 200)
         self.assertEqual(payload["dylibs"], ["Repo.dylib"])
         dest = self.files / "Audiomack_-_Play_Music_Offline_v8.12.1-tweaked.ipa"

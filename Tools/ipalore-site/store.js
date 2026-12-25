@@ -801,67 +801,17 @@
     });
   }
 
-  var tweakCloseTimer = 0;
-
-  function closeTweakModal(immediate) {
-    var open = document.querySelector(".tweak-modal");
-    document.body.classList.remove("tweak-lock");
-    document.removeEventListener("keydown", onTweakModalKey);
-    if (tweakCloseTimer) {
-      clearTimeout(tweakCloseTimer);
-      tweakCloseTimer = 0;
-    }
-    if (!open) return;
-    if (immediate) {
-      open.remove();
-      return;
-    }
-    open.classList.remove("is-open");
-    tweakCloseTimer = setTimeout(function () {
-      if (open.parentNode) open.remove();
-      tweakCloseTimer = 0;
-    }, 280);
-  }
-
-  function onTweakModalKey(event) {
-    if (event.key === "Escape") closeTweakModal();
-  }
-
-  function openTweakModal() {
-    closeTweakModal(true);
-    var modal = document.createElement("div");
-    modal.className = "tweak-modal";
-    modal.id = "tweakModal";
-    modal.setAttribute("role", "dialog");
-    modal.setAttribute("aria-modal", "true");
-    modal.setAttribute("aria-labelledby", "tweakTitle");
-    modal.innerHTML =
-      "<div class=\"tweak-sheet\">" +
-        "<div class=\"tweak-sheet-handle\" aria-hidden=\"true\"></div>" +
-        "<div class=\"tweak-sheet-head\">" +
-          "<h2 id=\"tweakTitle\">Tweak it</h2>" +
-          "<button type=\"button\" class=\"tweak-close\" aria-label=\"Close\">Close</button>" +
-        "</div>" +
-        "<div class=\"patch-card tweak-card\" id=\"tweakCard\"></div>" +
-      "</div>";
-    modal.addEventListener("click", function (event) {
-      if (event.target === modal || (event.target && event.target.classList.contains("tweak-close"))) closeTweakModal();
-    });
-    document.body.appendChild(modal);
-    document.body.classList.add("tweak-lock");
-    document.addEventListener("keydown", onTweakModalKey);
-    requestAnimationFrame(function () {
-      modal.classList.add("is-open");
-    });
-    var close = modal.querySelector(".tweak-close");
-    if (close) close.focus();
-    return $("tweakCard");
+  function showTweakCard(card) {
+    card.hidden = false;
+    card.classList.remove("tweak-panel");
+    if (card.scrollIntoView) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
   function requestTweak(app) {
-    var card = openTweakModal();
+    var card = $("patchCard");
     var row = selectedVersion();
     if (!card) return;
+    showTweakCard(card);
     if (!row && appVersionState.versions.length) {
       patchNotice(card, "Pick a version first", "Choose the version you want to tweak from the version list.");
       return;
@@ -873,25 +823,31 @@
     var versionLabel = $("detailVersion");
     var versionText = (row && row.versionString) || (versionLabel && versionLabel.textContent) || app.version || "";
     var icon = (row && row.icon) || iconOf(app);
-    card.innerHTML =
-      "<img src=\"" + esc(icon) + "\" alt=\"\">" +
-      "<div><strong>" + esc(app.title || "App") + "</strong>" +
-      "<p>Version " + esc(versionText) + "</p>" +
-      (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
-      "<p id=\"tweakDylibs\">Adding acquired dylibs</p>" +
-      "<a class=\"patch-download\" href=\"#\" id=\"tweakDownload\">Download tweaked IPA</a>" +
-      "</div>";
-    var download = $("tweakDownload");
-    var readyFile = "";
-    function showRepoChoices(sets, version) {
-      var line = $("tweakDylibs");
-      if (line) line.textContent = "Choose a repo set";
-      var box = document.createElement("div");
-      box.id = "tweakSets";
+    var marked = {};
+    var openSet = "";
+
+    function postTweak(body) {
+      return fetch("/api/app/tweak", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function (res) {
+        return res.json().then(function (payload) { return { ok: res.ok, body: payload }; });
+      });
+    }
+
+    function showSets(sets, version) {
+      card.classList.add("tweak-panel");
+      card.innerHTML = "<div class=\"tweak-sets\" id=\"tweakSets\"></div>";
+      var box = $("tweakSets");
       (sets || []).forEach(function (set) {
+        var wrap = document.createElement("div");
+        wrap.className = "tweak-set-wrap";
         var button = document.createElement("button");
         button.type = "button";
         button.className = "tweak-set";
+        button.setAttribute("aria-expanded", openSet === set.id ? "true" : "false");
         var label = document.createElement("span");
         label.className = "tweak-set-name";
         label.textContent = set.name || "Set";
@@ -899,97 +855,151 @@
         if (set.icon && String(set.icon).indexOf("https://") === 0) {
           var art = document.createElement("span");
           art.className = "tweak-set-art";
-          var icon = document.createElement("img");
-          icon.className = "tweak-set-icon";
-          icon.alt = "";
-          icon.src = set.icon;
-          art.appendChild(icon);
+          var setIcon = document.createElement("img");
+          setIcon.className = "tweak-set-icon";
+          setIcon.alt = "";
+          setIcon.src = set.icon;
+          art.appendChild(setIcon);
           button.appendChild(art);
         }
         button.addEventListener("click", function () {
-          box.remove();
-          tweaking = startTweak(version, set.id);
-          tweaking.catch(function (err) {
-            patchNotice(card, "Could not tweak this IPA", err.message || "The acquired dylibs could not be added to this version.");
-          });
+          openSet = openSet === set.id ? "" : set.id;
+          showSets(sets, version);
         });
-        box.appendChild(button);
+        wrap.appendChild(button);
+        if (openSet === set.id) {
+          var drop = document.createElement("div");
+          drop.className = "tweak-drop";
+          (set.dylibs || []).forEach(function (name) {
+            var key = set.id + "\n" + name;
+            var rowLabel = document.createElement("label");
+            rowLabel.className = "tweak-dylib";
+            var check = document.createElement("input");
+            check.type = "checkbox";
+            check.checked = !!marked[key];
+            check.addEventListener("change", function () {
+              marked[key] = check.checked;
+              var go = drop.querySelector(".tweak-go");
+              if (go) go.disabled = !selectedNames(set).length;
+            });
+            rowLabel.appendChild(check);
+            rowLabel.appendChild(document.createTextNode(name));
+            drop.appendChild(rowLabel);
+          });
+          var go = document.createElement("button");
+          go.type = "button";
+          go.className = "tweak-go";
+          go.textContent = "Tweak selected";
+          go.disabled = !selectedNames(set).length;
+          go.addEventListener("click", function () {
+            showResult(version, set, selectedNames(set));
+          });
+          drop.appendChild(go);
+          wrap.appendChild(drop);
+        }
+        box.appendChild(wrap);
       });
-      if (line && line.parentNode) line.parentNode.appendChild(box);
     }
-    function startTweak(version, setId) {
-      return fetch("/api/app/tweak", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: app.id || "",
-          version: version,
-          platform: appVersionState.platform || "iphone",
-          set: setId || ""
-        })
-      }).then(function (res) {
-        return res.json().then(function (body) { return { ok: res.ok, status: res.status, body: body }; });
+
+    function selectedNames(set) {
+      return (set.dylibs || []).filter(function (name) {
+        return marked[set.id + "\n" + name];
+      });
+    }
+
+    function showResult(version, set, names) {
+      showTweakCard(card);
+      card.innerHTML =
+        "<img src=\"" + esc(icon) + "\" alt=\"\">" +
+        "<div><strong>" + esc(app.title || "App") + "</strong>" +
+        "<p>Version " + esc(version) + "</p>" +
+        (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
+        "<p>" + esc(set.name || "Set") + "</p>" +
+        "<p id=\"tweakDylibs\">Adding " + esc(names.join(", ")) + "</p>" +
+        "<a class=\"patch-download\" href=\"#\" id=\"tweakDownload\">Download tweaked IPA</a>" +
+        "<button type=\"button\" class=\"tweak-back\" id=\"tweakBack\">Change dylibs</button>" +
+        "</div>";
+      var download = $("tweakDownload");
+      var readyFile = "";
+      var tweaking = postTweak({
+        id: app.id || "",
+        version: version,
+        platform: appVersionState.platform || "iphone",
+        set: set.id || "",
+        dylibs: names
       }).then(function (result) {
         var data = result.body || {};
-        if (!result.ok && data.sets && data.sets.length > 1) {
-          showRepoChoices(data.sets, version);
-          return "";
-        }
         if (!result.ok) throw new Error(data.error || "Could not tweak this IPA.");
         readyFile = data.file || "";
         if (download && readyFile) download.setAttribute("href", readyFile);
-        var names = Array.isArray(data.dylibs) ? data.dylibs : [];
+        var added = Array.isArray(data.dylibs) ? data.dylibs : names;
         var line = $("tweakDylibs");
-        if (line) line.textContent = names.length ? names.join(", ") : "Acquired dylibs";
+        if (line) line.textContent = added.join(", ");
         return readyFile;
       });
-    }
-    var tweaking;
-    if (row) {
-      tweaking = startTweak(row.versionString || versionText);
-    } else {
-      tweaking = new Promise(function (resolve, reject) {
-        var tries = 0;
-        var wait = setInterval(function () {
-          tries += 1;
-          var ready = selectedVersion();
-          if (ready) {
-            clearInterval(wait);
-            if (!versionIsDecrypted(ready, app)) {
-              reject(new Error("decrypt-first"));
-              return;
-            }
-            startTweak(ready.versionString || versionText).then(resolve, reject);
-          } else if (tries > 40) {
-            clearInterval(wait);
-            reject(new Error("Could not tweak this IPA."));
-          }
-        }, 100);
-      });
-    }
-    if (download) {
-      download.addEventListener("click", function (event) {
-        if (readyFile) return;
-        event.preventDefault();
-        tweaking.then(function (file) {
-          if (file) location.href = file;
-        }).catch(function (err) {
-          if (err && err.message === "decrypt-first") {
-            showDecryptFirst(card, tweakDecryptFirstDetail);
-            return;
-          }
-          patchNotice(card, "Could not tweak this IPA", err.message || "The acquired dylibs could not be added to this version.");
+      if (download) {
+        download.addEventListener("click", function (event) {
+          if (readyFile) return;
+          event.preventDefault();
+          tweaking.then(function (file) {
+            if (file) location.href = file;
+          }).catch(function (err) {
+            patchNotice(card, "Could not tweak this IPA", err.message || "The acquired dylibs could not be added to this version.");
+          });
         });
+      }
+      var back = $("tweakBack");
+      if (back) {
+        back.addEventListener("click", function () {
+          loadSets(version);
+        });
+      }
+      tweaking.catch(function (err) {
+        patchNotice(card, "Could not tweak this IPA", err.message || "The acquired dylibs could not be added to this version.");
       });
     }
-    tweaking.catch(function (err) {
-      if (err && err.message === "decrypt-first") {
-        showDecryptFirst(card, tweakDecryptFirstDetail);
-        return;
+
+    function loadSets(version) {
+      card.classList.add("tweak-panel");
+      card.innerHTML = "<div><p>Loading dylib sets</p></div>";
+      postTweak({
+        id: app.id || "",
+        version: version,
+        platform: appVersionState.platform || "iphone",
+        list: true
+      }).then(function (result) {
+        var data = result.body || {};
+        if (!result.ok) throw new Error(data.error || "Could not load dylib sets.");
+        showSets(data.sets || [], version);
+      }).catch(function (err) {
+        patchNotice(card, "Could not tweak this IPA", err.message || "The dylib sets could not be loaded.");
+      });
+    }
+
+    function begin(version) {
+      loadSets(version);
+    }
+
+    if (row) {
+      begin(row.versionString || versionText);
+      return;
+    }
+    var tries = 0;
+    var wait = setInterval(function () {
+      tries += 1;
+      var ready = selectedVersion();
+      if (ready) {
+        clearInterval(wait);
+        if (!versionIsDecrypted(ready, app)) {
+          showDecryptFirst(card, tweakDecryptFirstDetail);
+          return;
+        }
+        begin(ready.versionString || versionText);
+      } else if (tries > 40) {
+        clearInterval(wait);
+        patchNotice(card, "Could not tweak this IPA", "Could not tweak this IPA.");
       }
-      patchNotice(card, "Could not tweak this IPA", err.message || "The acquired dylibs could not be added to this version.");
-    });
+    }, 100);
   }
 
   function paintVersionAction() {
