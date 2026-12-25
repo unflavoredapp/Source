@@ -729,7 +729,7 @@
       "<div><strong>" + esc(app.title || "App") + "</strong>" +
       "<p>Version " + esc(versionText) + "</p>" +
       (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
-      "<p id=\"patchFixed\">Fixed: iCloud, app groups, Siri, VPN, and Premium</p>" +
+      "<p id=\"patchFixed\">Fixed: iCloud, app groups, Siri, VPN, and IAP Patching</p>" +
       "<p class=\"patch-thanks\"><img class=\"mrzefv-mark\" src=\"/icons/mrzefv.png?v=1\" alt=\"\"> by MrZEfv</p>" +
       "<a class=\"patch-download\" href=\"#\" id=\"patchDownload\">Download patched IPA</a>" +
       "</div>";
