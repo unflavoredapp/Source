@@ -797,27 +797,42 @@ body.tweak-lock { overflow: hidden; }
   inset: 0;
   z-index: 50;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, .62);
+  padding: 0;
+  background: rgba(0, 0, 0, 0);
+  transition: background .28s ease;
 }
+.tweak-modal.is-open { background: rgba(0, 0, 0, .62); }
 .tweak-sheet {
-  width: min(420px, 100%);
-  max-height: min(84vh, 640px);
+  width: 100%;
+  height: 50vh;
+  height: 50dvh;
+  max-height: 50dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: #1c1c1e;
   border: 1px solid #2c2c2e;
-  border-radius: 16px;
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  transform: translateY(100%);
+  transition: transform .28s ease;
+}
+.tweak-modal.is-open .tweak-sheet { transform: translateY(0); }
+.tweak-sheet-handle {
+  width: 36px;
+  height: 5px;
+  margin: 8px auto 0;
+  border-radius: 999px;
+  background: #48484a;
 }
 .tweak-sheet-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 10px 16px 12px;
   border-bottom: 1px solid #2c2c2e;
 }
 .tweak-sheet h2 { margin: 0; font-size: 18px; }
@@ -831,10 +846,16 @@ body.tweak-lock { overflow: hidden; }
 }
 .tweak-modal .tweak-card {
   flex: 1 1 auto;
+  min-height: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   overflow: auto;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+@media (prefers-reduced-motion: reduce) {
+  .tweak-modal,
+  .tweak-sheet { transition: none; }
 }
 .tweak-modal #tweakSets {
   display: flex;

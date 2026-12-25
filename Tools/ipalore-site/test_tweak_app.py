@@ -73,7 +73,7 @@ class TweakAppTest(unittest.TestCase):
             zout.writestr("Payload/App.app/Info.plist", info)
             zout.writestr("Payload/App.app/App", _macho_with_slack())
 
-    def test_page_opens_tweak_it_in_a_popup(self) -> None:
+    def test_page_opens_tweak_it_in_a_half_sheet(self) -> None:
         script = Path(__file__).with_name("store.js").read_text(encoding="utf-8")
         css = Path(__file__).with_name("store.css").read_text(encoding="utf-8")
         self.assertIn('id=\\"tweakAsk\\"', script)
@@ -90,6 +90,9 @@ class TweakAppTest(unittest.TestCase):
         self.assertIn(".tweak-set-art", css)
         self.assertIn(".patch-card img.tweak-set-icon", css)
         self.assertIn(".tweak-modal", css)
+        self.assertIn("is-open", script)
+        self.assertIn("50dvh", css)
+        self.assertIn("translateY(100%)", css)
         tweak_fn = script.split("function requestTweak(app)", 1)[1].split("function paintVersionAction", 1)[0]
         self.assertIn("openTweakModal()", tweak_fn)
         self.assertNotIn('$("patchCard")', tweak_fn)
