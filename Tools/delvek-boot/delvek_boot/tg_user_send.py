@@ -207,6 +207,46 @@ def document_thumb(thumb: Path | None) -> Path | None:
     return converted if converted is not None else path
 
 
+def delete_channel_message(message_id: int, *, root: Path | None = None) -> None:
+    """Remove a staging channel post after the bot has copied it to the user."""
+    mid = int(message_id or 0)
+    if mid <= 0:
+        raise RuntimeError("channel message id is missing")
+    creds = api_credentials(root)
+    channel = channel_ref(root)
+    if creds is None or not channel:
+        raise RuntimeError("Telegram channel delete is not configured")
+    api_id, api_hash = creds
+    lock_path = _session_lock_path(root)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.time() + 60.0
+    with open(lock_path, "a+", encoding="utf-8") as lock_file:
+        while True:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    raise RuntimeError("Telegram session busy — channel delete waited too long")
+                time.sleep(0.4)
+        try:
+            client = _client(api_id, api_hash, root)
+
+            async def _run() -> None:
+                await client.connect()
+                try:
+                    if not await client.is_user_authorized():
+                        raise RuntimeError("Telegram user session not authorized")
+                    entity = await resolve_channel_entity(client, channel, root)
+                    await client.delete_messages(entity, [mid])
+                finally:
+                    await client.disconnect()
+
+            asyncio.run(_run())
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def channel_message_present(message_id: int, *, root: Path | None = None) -> bool | None:
     """True if the channel post is still there, False if it was deleted.
 

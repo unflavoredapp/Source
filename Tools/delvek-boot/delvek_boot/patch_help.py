@@ -43,6 +43,39 @@ def _same_channel(chat_id: object, root: Path | None) -> bool:
     return bool(got) and got == want
 
 
+def is_primary_patch_document(file_name: str) -> bool:
+    name = Path(str(file_name or "").strip()).name.lower()
+    return name.startswith("fairdumppatch") and name.endswith(".dylib")
+
+
+def is_extra_patch_dylib(file_name: str, mime: str = "") -> bool:
+    name = Path(str(file_name or "").strip()).name
+    if not name.lower().endswith(".dylib") or is_primary_patch_document(name):
+        return False
+    return is_patch_help_document(name, mime)
+
+
+def extra_dylibs(root: Path, primary: Path | None = None) -> list[Path]:
+    """Other dylibs in the Patch Help folder, such as the IAP patch."""
+    folder = help_dir(root)
+    if not folder.is_dir():
+        return []
+    primary_path = None
+    if primary is not None:
+        try:
+            primary_path = primary.resolve()
+        except OSError:
+            primary_path = None
+    found: list[Path] = []
+    for path in sorted(folder.iterdir(), key=lambda item: item.name.lower()):
+        if not path.is_file() or not path.name.lower().endswith(".dylib"):
+            continue
+        if primary_path is not None and path.resolve() == primary_path:
+            continue
+        found.append(path)
+    return found
+
+
 def current_file(root: Path) -> Path | None:
     meta = load_meta(root)
     if not meta:
@@ -90,6 +123,7 @@ def remember_download(
 ) -> Path:
     folder = help_dir(root)
     folder.mkdir(parents=True, exist_ok=True)
+    previous = current_file(root)
     stored = channel_site._safe_name(file_name)
     dest = folder / stored
     if source.resolve() != dest.resolve():
@@ -99,8 +133,11 @@ def remember_download(
     for old in folder.iterdir():
         if old.name in ("current.json", stored) or old.name.endswith(".tmp") or old.name.endswith(".part"):
             continue
-        if old.is_file():
-            old.unlink()
+        if not old.is_file():
+            continue
+        if old.name.lower().endswith(".dylib") and (previous is None or old.resolve() != previous.resolve()):
+            continue
+        old.unlink()
     _write_meta(
         root,
         {
@@ -124,6 +161,8 @@ def remember_channel_post(token: str, post: dict, *, bot_root: Path) -> Path | N
     mime = str(doc.get("mime_type") or "")
     if not is_patch_help_document(file_name, mime):
         return None
+    if is_extra_patch_dylib(file_name, mime):
+        return remember_extra_channel_post(token, post, bot_root=bot_root)
     chat = post.get("chat") if isinstance(post.get("chat"), dict) else {}
     chat_id = str(chat.get("id") or "")
     message_id = int(post.get("message_id") or 0)
@@ -151,6 +190,48 @@ def remember_channel_post(token: str, post: dict, *, bot_root: Path) -> Path | N
             if tmp.exists():
                 tmp.unlink()
     print(f"saved Patch Help file {file_name} from channel message {message_id}", flush=True)
+    return saved
+
+
+def remember_extra_download(root: Path, *, file_name: str, source: Path) -> Path:
+    folder = help_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    stored = channel_site._safe_name(file_name)
+    dest = folder / stored
+    if source.resolve() != dest.resolve():
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        tmp.write_bytes(source.read_bytes())
+        tmp.replace(dest)
+    return dest
+
+
+def remember_extra_channel_post(token: str, post: dict, *, bot_root: Path) -> Path | None:
+    """Keep a non-patch dylib beside the Patch Help file."""
+    doc = post.get("document")
+    if not isinstance(doc, dict):
+        return None
+    file_name = str(doc.get("file_name") or "").strip()
+    chat = post.get("chat") if isinstance(post.get("chat"), dict) else {}
+    chat_id = str(chat.get("id") or "")
+    message_id = int(post.get("message_id") or 0)
+    if not chat_id or message_id <= 0 or not _same_channel(chat_id, bot_root):
+        return None
+    file_size = int(doc.get("file_size") or 0)
+    file_id = str(doc.get("file_id") or "")
+    folder = help_dir(bot_root)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / "extra.part"
+    with _LOCK:
+        try:
+            if file_size and file_size <= _BOT_DOWNLOAD_LIMIT and file_id:
+                channel_site._bot_download(token, file_id, tmp)
+            else:
+                channel_site.download_channel_document(message_id, tmp, root=bot_root)
+            saved = remember_extra_download(bot_root, file_name=file_name, source=tmp)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+    print(f"saved extra patch dylib {file_name} from channel message {message_id}", flush=True)
     return saved
 
 
@@ -208,6 +289,7 @@ def sync_latest_from_channel(*, token: str, bot_root: Path, limit: int = 40) -> 
                     folder = help_dir(bot_root)
                     folder.mkdir(parents=True, exist_ok=True)
                     tmp = folder / "download.part"
+                    primary = None
                     for message in messages or []:
                         name = _telethon_file_name(message)
                         mime = ""
@@ -220,14 +302,19 @@ def sync_latest_from_channel(*, token: str, bot_root: Path, limit: int = 40) -> 
                         if not saved or not tmp.is_file():
                             raise RuntimeError(f"Patch Help download failed for {name}")
                         chat_id = str(getattr(getattr(message, "peer_id", None), "channel_id", "") or channel)
-                        return remember_download(
-                            bot_root,
-                            file_name=name,
-                            source=tmp,
-                            chat_id=chat_id,
-                            message_id=int(getattr(message, "id", 0) or 0),
-                        )
-                    return None
+                        message_id = int(getattr(message, "id", 0) or 0)
+                        if is_extra_patch_dylib(name, mime):
+                            remember_extra_download(bot_root, file_name=name, source=tmp)
+                            continue
+                        if primary is None and (is_primary_patch_document(name) or not name.lower().endswith(".dylib")):
+                            primary = remember_download(
+                                bot_root,
+                                file_name=name,
+                                source=tmp,
+                                chat_id=chat_id,
+                                message_id=message_id,
+                            )
+                    return primary
                 finally:
                     await client.disconnect()
                     tmp = help_dir(bot_root) / "download.part"

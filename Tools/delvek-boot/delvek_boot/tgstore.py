@@ -345,6 +345,22 @@ def brand_tag() -> str:
     return (os.environ.get("STORE_BOT_BRAND") or "XIPAgent").strip() or "XIPAgent"
 
 
+def _button_text(text: str, limit: int = 60) -> str:
+    label = str(text or "").strip() or "Dylib"
+    if len(label) <= limit:
+        return label
+    return label[: max(1, limit - 1)] + "…"
+
+
+def _tweaked_ipa_name(card: dict, source: Path) -> str:
+    patched = _patched_ipa_name(card, source)
+    if patched.lower().endswith("-patched.ipa"):
+        return patched[: -len("-patched.ipa")] + "-tweaked.ipa"
+    if patched.lower().endswith(".ipa"):
+        return patched[:-4] + "-tweaked.ipa"
+    return patched + "-tweaked.ipa"
+
+
 def _patched_ipa_name(card: dict, source: Path) -> str:
     """Name the patched IPA after the app, not the stored channel filename."""
     display = str(card.get("displayName") or "").strip()
@@ -733,6 +749,7 @@ def result_card_caption(
     build_id: str = "",
     release_date: str = "",
     expiration_date: str = "",
+    added: list[str] | None = None,
 ) -> str:
     """Flat English IPA card. No emoji and no markup."""
     del min_os, store_url, platform, premium
@@ -752,6 +769,11 @@ def result_card_caption(
     if elapsed_s is not None:
         lines.append(f"Time: {format_duration(elapsed_s)}")
     lines.append("Patched: yes" if patched else "Patched: no")
+    if patched:
+        for name in added or []:
+            clean = str(name or "").strip()
+            if clean:
+                lines.append(clean)
     return "\n".join(lines)
 
 
@@ -768,6 +790,7 @@ def build_result_caption(
     ipa: Path | None = None,
     adam: str = "",
     evid: str = "",
+    added: list[str] | None = None,
 ) -> str:
     """Caption for a delivered IPA, filled from the package when it is available."""
     fields = card_caption_fields(
@@ -790,6 +813,7 @@ def build_result_caption(
         build_id=fields["build_id"],
         release_date=fields["release_date"],
         expiration_date=fields["expiration_date"],
+        added=added,
     )
 
 
@@ -797,6 +821,18 @@ def open_decrypt_mode() -> bool:
     """When set, skip VIP upsell. Decrypt quotas still apply."""
     raw = (os.environ.get("STORE_BOT_OPEN") or "").strip().lower()
     return raw in ("1", "true", "yes", "on")
+
+
+def tweak_it_url(message_id: int = 0) -> str:
+    """Open the bot so it can add acquired dylibs to this app post's IPA."""
+    mid = int(message_id or 0)
+    if mid <= 0:
+        return ""
+    patch = patch_help_url(mid)
+    if "t.me/" in patch:
+        base = patch.split("?", 1)[0].rstrip("/")
+        return f"{base}?start=tw_{mid}"
+    return f"https://t.me/FairDumpBot?start=tw_{mid}"
 
 
 def patch_help_url(message_id: int = 0) -> str:
@@ -821,23 +857,33 @@ def result_card_keyboard(
     patch_message_id: int = 0,
 ) -> dict:
     patch = patch_help_url(patch_message_id)
+    tweak = tweak_it_url(patch_message_id)
     row: list[dict] = []
     if patch:
         if premium:
             row.append(tg_status.premium_button("Patch Help", emoji="spark", style="primary", url=patch))
         else:
             row.append({"text": "✨ Patch Help", "url": patch, "style": "primary"})
+    if tweak:
+        if premium:
+            row.append(tg_status.premium_button("Tweak it", emoji="spark", style="primary", url=tweak))
+        else:
+            row.append({"text": "✨ Tweak it", "url": tweak, "style": "primary"})
     token = "".join(ch for ch in str(log_id or "") if ch.isalnum())[:24] or "none"
     diagnostics = f"https://fairdump.com/diagnostics?log={token}" if token != "none" else ""
+    logs: dict
     if diagnostics:
         if premium:
-            row.append(tg_status.premium_button("Logs", emoji="note", style="success", url=diagnostics))
+            logs = tg_status.premium_button("Logs", emoji="note", style="success", url=diagnostics)
         else:
-            row.append({"text": "Logs", "url": diagnostics, "style": "success"})
+            logs = {"text": "Logs", "url": diagnostics, "style": "success"}
     elif premium:
-        row.append(tg_status.premium_button("Logs", emoji="note", style="success", callback_data="log:none"))
+        logs = tg_status.premium_button("Logs", emoji="note", style="success", callback_data="log:none")
     else:
-        row.append({"text": "Logs", "callback_data": "log:none", "style": "success"})
+        logs = {"text": "Logs", "callback_data": "log:none", "style": "success"}
+    if tweak:
+        return {"inline_keyboard": [row, [logs]] if row else [[logs]]}
+    row.append(logs)
     return {"inline_keyboard": [row]}
 
 
@@ -1860,6 +1906,7 @@ class StoreBot:
         store_accounts.migrate_legacy_chat_sessions(self.data_root)
         self._picker_platform: dict[int, str] = {}
         self._lang: dict[int, str] = {}
+        self._tweak_pick: dict[int, dict] = {}
         self._member_cache: dict[int, tuple[float, bool]] = {}
         self._version_cache: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
         self._load_version_cache()
@@ -2165,6 +2212,10 @@ class StoreBot:
                 message_id = payload[3:] if payload.startswith("ph_") else ""
                 self._run(lambda mid=message_id: self._patch_help_ipa(chat, mid))
                 return
+            if payload == "tweak" or payload.startswith("tw_"):
+                message_id = payload[3:] if payload.startswith("tw_") else ""
+                self._offer_tweak_sets(chat, message_id)
+                return
             if payload:
                 self._link_lore_from_payload(chat, payload)
             # Clean welcome by default. Admins can opt into listing operator
@@ -2439,6 +2490,11 @@ class StoreBot:
             return
         if data.startswith("log:"):
             self._send_decrypt_log(chat, who, data.split(":", 1)[1])
+            return
+        if data.startswith("tw:"):
+            if not self._require_channel(chat, who):
+                return
+            self._on_tweak_callback(chat, data, msg.message_id)
             return
         if data == "m:joined":
             if self._member_ok(chat, refresh=True, user_id=who):
@@ -3345,6 +3401,175 @@ class StoreBot:
         caption = "\n".join(lines)
         return caption[:1024]
 
+    def _tweak_sets_keyboard(self, state: dict) -> dict:
+        rows: list[list[dict]] = []
+        open_index = int(state.get("open", -1))
+        sets = state.get("sets") or []
+        marked = state.get("marked") or set()
+        from . import tweak_sets
+
+        for index, row in enumerate(sets):
+            if open_index >= 0 and open_index != index:
+                continue
+            rows.append([{"text": _button_text(tweak_sets.set_label(row)), "callback_data": f"tw:s:{index}"}])
+            if open_index != index:
+                continue
+            for dylib_index, path in enumerate(row.get("dylibs") or []):
+                mark = "☑" if dylib_index in marked else "☐"
+                rows.append([{
+                    "text": _button_text(f"{mark} {path.name}"),
+                    "callback_data": f"tw:d:{dylib_index}",
+                }])
+            rows.append([{"text": "Tweak selected", "callback_data": "tw:go"}])
+            rows.append([{"text": "Back", "callback_data": "tw:back"}])
+        return {"inline_keyboard": rows}
+
+    def _tweak_sets_text(self, state: dict) -> str:
+        title = str(state.get("title") or "this app")
+        open_index = int(state.get("open", -1))
+        sets = state.get("sets") or []
+        if open_index < 0 or open_index >= len(sets):
+            return f"Choose a dylib set for {title}."
+        from . import tweak_sets
+
+        chosen = sets[open_index]
+        return f"{tweak_sets.set_label(chosen)}\nMark the dylibs to add, then tap Tweak selected."
+
+    def _offer_tweak_sets(self, chat: int, message_id: str, *, edit_message_id: int | None = None) -> None:
+        from . import tweak_sets
+
+        if not str(message_id or "").isdigit():
+            self.emit(Outgoing(chat, "Tap Tweak it on the app message to choose dylibs for that IPA."))
+            return
+        mid = int(message_id)
+        card = channel_cache.row_for_message(mid, root=self.data_root) or {}
+        title = str(card.get("trackName") or "").strip()
+        bundle_id = str(card.get("bundleId") or "").strip()
+        if not title and not bundle_id:
+            try:
+                from . import patch_help
+
+                source = patch_help.channel_ipa(mid, self.data_root)
+                fields = ipa_caption_fields(source)
+                bundle_id = str(fields.get("bundle_id") or "").strip()
+            except Exception:
+                bundle_id = ""
+        sets = tweak_sets.sets_for_app(title, bundle_id)
+        if not sets:
+            self.emit(Outgoing(chat, "No acquired dylibs for this app name or bundle ID."))
+            return
+        state = {
+            "message_id": mid,
+            "title": title or bundle_id or "this app",
+            "sets": sets,
+            "open": -1,
+            "marked": set(),
+            "card": card,
+        }
+        self._tweak_pick[chat] = state
+        self.emit(Outgoing(
+            chat,
+            self._tweak_sets_text(state),
+            reply_markup=self._tweak_sets_keyboard(state),
+            edit_message_id=edit_message_id,
+        ))
+
+    def _on_tweak_callback(self, chat: int, data: str, message_id: int) -> None:
+        state = self._tweak_pick.get(chat)
+        if not state:
+            self.emit(Outgoing(chat, "Tap Tweak it on the app message to choose dylibs for that IPA."))
+            return
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        sets = state.get("sets") or []
+        if action == "back":
+            state["open"] = -1
+            state["marked"] = set()
+            self.emit(Outgoing(
+                chat,
+                self._tweak_sets_text(state),
+                reply_markup=self._tweak_sets_keyboard(state),
+                edit_message_id=message_id or None,
+            ))
+            return
+        if action == "s" and len(parts) > 2 and parts[2].isdigit():
+            index = int(parts[2])
+            if index < 0 or index >= len(sets):
+                return
+            if int(state.get("open", -1)) == index:
+                state["open"] = -1
+                state["marked"] = set()
+            else:
+                state["open"] = index
+                state["marked"] = set()
+            self.emit(Outgoing(
+                chat,
+                self._tweak_sets_text(state),
+                reply_markup=self._tweak_sets_keyboard(state),
+                edit_message_id=message_id or None,
+            ))
+            return
+        if action == "d" and len(parts) > 2 and parts[2].isdigit():
+            open_index = int(state.get("open", -1))
+            if open_index < 0 or open_index >= len(sets):
+                return
+            dylibs = sets[open_index].get("dylibs") or []
+            index = int(parts[2])
+            if index < 0 or index >= len(dylibs):
+                return
+            marked = set(state.get("marked") or set())
+            if index in marked:
+                marked.remove(index)
+            else:
+                marked.add(index)
+            state["marked"] = marked
+            self.emit(Outgoing(
+                chat,
+                self._tweak_sets_text(state),
+                reply_markup=self._tweak_sets_keyboard(state),
+                edit_message_id=message_id or None,
+            ))
+            return
+        if action == "go":
+            open_index = int(state.get("open", -1))
+            marked = set(state.get("marked") or set())
+            if open_index < 0 or open_index >= len(sets) or not marked:
+                self.emit(Outgoing(
+                    chat,
+                    "Mark at least one dylib.",
+                    reply_markup=self._tweak_sets_keyboard(state),
+                    edit_message_id=message_id or None,
+                ))
+                return
+            chosen = []
+            dylibs = sets[open_index].get("dylibs") or []
+            for index in sorted(marked):
+                if 0 <= index < len(dylibs):
+                    chosen.append(dylibs[index])
+            self._run(lambda picks=chosen, mid=int(state.get("message_id") or 0), card=dict(state.get("card") or {}): self._tweak_ipa(chat, mid, picks, card))
+            return
+        self.emit(Outgoing(chat, "Tap Tweak it on the app message to choose dylibs for that IPA."))
+
+    def _tweak_ipa(self, chat: int, message_id: int, dylibs: list, card: dict) -> None:
+        from . import ipa_inject
+        from . import patch_help
+
+        if message_id <= 0 or not dylibs:
+            self.emit(Outgoing(chat, "Mark at least one dylib."))
+            return
+        names = ", ".join(path.name for path in dylibs)
+        self.emit(Outgoing(chat, f"Adding {names}."))
+        try:
+            source = patch_help.channel_ipa(int(message_id), self.data_root)
+            out_dir = self.out_dir / "tweak"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            dest = out_dir / _tweaked_ipa_name(card, source)
+            ipa_inject.inject_ipa_dylibs(source, list(dylibs), dest)
+        except Exception as exc:  # noqa: BLE001 — tell the user and keep the bot up
+            self.emit(Outgoing(chat, f"Could not tweak this IPA: {exc}"))
+            return
+        self._send_patched_ipa(chat, dest, card, int(message_id), added=[path.name for path in dylibs])
+
     def _patch_help_ipa(self, chat: int, message_id: str) -> None:
         from . import ipa_inject
         from . import patch_help
@@ -3364,13 +3589,22 @@ class StoreBot:
             card = channel_cache.row_for_message(int(message_id), root=self.data_root) or {}
             display = _patched_ipa_name(card, source)
             dest = out_dir / display
-            ipa_inject.inject_ipa(source, dylib, dest)
+            extras = patch_help.extra_dylibs(self.data_root, dylib)
+            ipa_inject.inject_ipa(source, dylib, dest, extras or None)
         except Exception as exc:  # noqa: BLE001 — tell the user and keep the bot up
             self.emit(Outgoing(chat, f"Could not put the patch into this IPA: {exc}"))
             return
-        self._send_patched_ipa(chat, dest, card, int(message_id))
+        added = [ipa_inject.DYLIB_NAME] + [path.name for path in extras]
+        self._send_patched_ipa(chat, dest, card, int(message_id), added=added)
 
-    def _send_patched_ipa(self, chat: int, dest: Path, card: dict, source_message_id: int) -> None:
+    def _send_patched_ipa(
+        self,
+        chat: int,
+        dest: Path,
+        card: dict,
+        source_message_id: int,
+        added: list[str] | None = None,
+    ) -> None:
         size = dest.stat().st_size if dest.is_file() else 0
         if size <= 0:
             self.emit(Outgoing(chat, "Patched IPA is missing."))
@@ -3396,6 +3630,7 @@ class StoreBot:
             ipa=dest,
             adam=str(card.get("adamId") or ""),
             evid=str(card.get("evid") or ""),
+            added=added,
         )
         user_caption = build_result_caption(
             bundle_id=bundle_id,
@@ -3408,6 +3643,7 @@ class StoreBot:
             ipa=dest,
             adam=str(card.get("adamId") or ""),
             evid=str(card.get("evid") or ""),
+            added=added,
         )
         if size <= 49 * 1024 * 1024 or not tg_user_send.available(self.data_root):
             if size > 49 * 1024 * 1024:
@@ -3439,7 +3675,12 @@ class StoreBot:
                 copy_message_id=int(posted_id),
                 parse_mode="HTML",
             ))
+            try:
+                tg_user_send.delete_channel_message(int(posted_id), root=self.data_root)
+            except Exception as exc:  # noqa: BLE001 — the user already has the IPA
+                print(f"channel staging delete {posted_id}: {exc}", flush=True)
         except Exception as exc:  # noqa: BLE001
+            print(f"patched IPA send failed: {exc}", flush=True)
             self.emit(Outgoing(chat, f"Could not send the patched IPA: {exc}"))
 
     def _send_decrypt_log(self, chat: int, user_id: int, log_id: str) -> None:
@@ -4406,5 +4647,12 @@ class StoreBot:
         if not self.spawn:
             fn()
             return
-        threading.Thread(target=fn, daemon=True).start()
+
+        def _guarded() -> None:
+            try:
+                fn()
+            except Exception as exc:  # noqa: BLE001 — keep the bot polling
+                print(f"bot job failed: {exc}", flush=True)
+
+        threading.Thread(target=_guarded, daemon=True).start()
 

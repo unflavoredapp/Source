@@ -21,6 +21,11 @@ class ChannelSiteTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_staging_patched_ipa_is_not_kept_on_the_website(self) -> None:
+        self.assertTrue(channel_site.is_staging_ipa("App-patched.ipa"))
+        self.assertTrue(channel_site.is_staging_ipa("App-tweaked.ipa"))
+        self.assertFalse(channel_site.is_staging_ipa("App-[FairDumpBot].ipa"))
+
     def test_publish_adds_channel_file_to_website(self) -> None:
         dest = channel_site.publish_file(
             chat_id="-1001",
