@@ -107,9 +107,12 @@ class PatchHelpTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"STORE_BOT_PATCH_HELP_URL": ""}, clear=False):
             kb = result_card_keyboard()
             self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/FairDumpBot?start=patchhelp")
-            linked = result_card_keyboard(patch_message_id=136)
+            linked = result_card_keyboard(patch_message_id=136, show_tweak=True)
             self.assertEqual(linked["inline_keyboard"][0][0]["url"], "https://t.me/FairDumpBot?start=ph_136")
             self.assertEqual(linked["inline_keyboard"][0][1]["url"], "https://t.me/FairDumpBot?start=tw_136")
+            plain = result_card_keyboard(patch_message_id=136, show_tweak=False)
+            labels = [btn.get("text") for row in plain["inline_keyboard"] for btn in row]
+            self.assertFalse(any("Tweak it" in str(label) for label in labels))
 
 
 class PatchHelpExtraTests(unittest.TestCase):

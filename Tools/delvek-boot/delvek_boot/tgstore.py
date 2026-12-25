@@ -849,15 +849,29 @@ def patch_help_url(message_id: int = 0) -> str:
     return raw
 
 
+def message_has_tweak_sets(message_id: int, root: Path | None = None) -> bool:
+    """True when this channel post's app has acquired dylib sets."""
+    from . import tweak_sets
+
+    card = channel_cache.row_for_message(int(message_id or 0), root=root) or {}
+    title = str(card.get("trackName") or "").strip()
+    bundle_id = str(card.get("bundleId") or "").strip()
+    return bool(tweak_sets.sets_for_app(title, bundle_id))
+
+
 def result_card_keyboard(
     *,
     store_url: str = "",
     log_id: str = "",
     premium: bool = False,
     patch_message_id: int = 0,
+    show_tweak: bool | None = None,
+    data_root: Path | None = None,
 ) -> dict:
     patch = patch_help_url(patch_message_id)
-    tweak = tweak_it_url(patch_message_id)
+    if show_tweak is None:
+        show_tweak = bool(patch_message_id) and message_has_tweak_sets(patch_message_id, data_root)
+    tweak = tweak_it_url(patch_message_id) if show_tweak else ""
     row: list[dict] = []
     if patch:
         if premium:
