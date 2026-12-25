@@ -728,7 +728,7 @@
       "<div><strong>" + esc(app.title || "App") + "</strong>" +
       "<p>Version " + esc(versionText) + "</p>" +
       (app.bundleId ? "<p>" + esc(app.bundleId) + "</p>" : "") +
-      "<p>Fixed: iCloud, app groups, Siri, and VPN</p>" +
+      "<p id=\"patchFixed\">Fixed: iCloud, app groups, Siri, VPN, and Premium</p>" +
       "<p class=\"patch-thanks\"><img class=\"mrzefv-mark\" src=\"/icons/mrzefv.png?v=1\" alt=\"\"> by MrZEfv</p>" +
       "<a class=\"patch-download\" href=\"#\" id=\"patchDownload\">Download patched IPA</a>" +
       "</div>";
@@ -751,6 +751,8 @@
         if (!result.ok) throw new Error(data.error || "Could not patch this IPA.");
         readyFile = data.file || "";
         if (download && readyFile) download.setAttribute("href", readyFile);
+        var fixed = $("patchFixed");
+        if (fixed && data.fixed) fixed.textContent = "Fixed: " + data.fixed;
         return readyFile;
       });
     }

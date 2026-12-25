@@ -158,13 +158,17 @@ def _chosen_dylibs(dylibs: list[Path]) -> list[Path]:
     return chosen
 
 
-def inject_ipa(ipa: Path, dylib: Path, dest: Path) -> Path:
+def inject_ipa(ipa: Path, dylib: Path, dest: Path, extras: list[Path] | None = None) -> Path:
     """Write a new IPA with the dylib inside the app and its extensions."""
     if not ipa.is_file():
         raise RuntimeError("decrypted IPA is missing")
     if not dylib.is_file():
         raise RuntimeError("patch dylib is missing")
-    return _inject_ipa_files(ipa, [(dylib, DYLIB_NAME, LOAD_PATH)], dest)
+    files = [(dylib, DYLIB_NAME, LOAD_PATH)]
+    if extras:
+        for extra in _chosen_dylibs(extras):
+            files.append((extra, extra.name, "@rpath/" + extra.name))
+    return _inject_ipa_files(ipa, files, dest)
 
 
 def inject_ipa_dylibs(ipa: Path, dylibs: list[Path], dest: Path) -> Path:
