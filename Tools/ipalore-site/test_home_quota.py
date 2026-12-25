@@ -21,12 +21,16 @@ ROOT = Path(__file__).resolve().parent
 
 
 class HomeQuotaTest(unittest.TestCase):
-    def test_guest_quota_starts_at_one_decrypt(self) -> None:
+    def test_guest_quota_starts_at_ten_decrypts(self) -> None:
         payload = app_server.quota_payload(None, "a" * 32, "203.0.113.10")
         self.assertTrue(payload["guest"])
         self.assertEqual(payload["name"], "Guest")
-        self.assertEqual(payload["freeDecryptsLeft"], 1)
+        self.assertEqual(payload["freeDecryptsLeft"], 10)
         self.assertFalse(payload["unlimited"])
+
+    def test_signed_in_quota_is_twenty_five_decrypts(self) -> None:
+        self.assertEqual(app_server.FREE_DECRYPTS, 25)
+        self.assertEqual(app_server.GUEST_DECRYPTS, 10)
 
     def test_homepage_markup_keeps_search_and_browse(self) -> None:
         html = (ROOT / "index.html").read_text()
@@ -39,6 +43,9 @@ class HomeQuotaTest(unittest.TestCase):
         self.assertIn("/icons/vision.png", html)
         self.assertIn("/icons/testflight.png", html)
         self.assertIn("TestFlight link", html)
+        self.assertIn('id="heroLogin"', html)
+        self.assertIn("Log in</a> for 25 decrypts a day", html)
+        self.assertIn("10 decrypts left", html)
         self.assertIn('id="searchForm"', html)
         self.assertIn('id="browseBtn" href="/apps">Browse</a>', html)
         self.assertNotIn('form="searchForm">Search</button>', html)

@@ -813,7 +813,7 @@ def account_snapshot(user: dict) -> dict:
         handle.close()
 
 
-FREE_DECRYPTS = 15
+FREE_DECRYPTS = 25
 FREE_DECRYPT_BYTES = 4 * 1024 * 1024 * 1024
 FREE_DECRYPT_WINDOW_S = 24 * 3600
 # Same Telegram operator the store bot treats as admin.
@@ -1924,7 +1924,7 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
     return found
 
 
-GUEST_DECRYPTS = 1
+GUEST_DECRYPTS = 10
 GUEST_DECRYPT_WINDOW_S = 24 * 3600
 
 
@@ -2152,7 +2152,7 @@ def guest_request_version(
     left = guest_decrypts_left(guest_id, ip)
     if left <= 0:
         return 429, {
-            "error": "Guest decrypt limit reached. Log in for 15 decrypts a day.",
+            "error": "Guest decrypt limit reached. Log in for 25 decrypts a day.",
             "freeDecryptsLeft": 0,
             "guest": True,
         }
