@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 import app_server
 
@@ -40,6 +41,15 @@ class DecryptDiagnosticsTests(unittest.TestCase):
         self.assertEqual(slice_row["codeWordsAfter"], "5795")
         self.assertEqual(slice_row["attempted"], "1")
         self.assertNotIn("203.0.113.10", str(parsed))
+
+    def test_diagnostics_page_shows_changes_and_page_numbers(self) -> None:
+        script = Path(__file__).with_name("store.js").read_text()
+        self.assertIn("function changeCard", script)
+        self.assertIn("diag-legend", script)
+        self.assertIn("All pages", script)
+        self.assertIn("Failed pages", script)
+        html = Path(__file__).with_name("diagnostics.html").read_text()
+        self.assertIn("store.js?v=117", html)
 
     def test_failed_page_keeps_the_first_failure(self) -> None:
         text = SAMPLE.replace("pages=197/197 firstfail=kr0@0x0", "pages=196/197 firstfail=kr1@0x8000")
