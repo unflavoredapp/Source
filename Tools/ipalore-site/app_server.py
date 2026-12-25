@@ -5479,6 +5479,20 @@ PATCH_LOCK = threading.Lock()
 PATCH_FIXED = "iCloud, app groups, Siri, and VPN"
 
 
+def _patch_extra_dylibs(primary: Path) -> list[Path]:
+    if not PATCH_HELP_DIR.is_dir():
+        return []
+    primary_path = primary.resolve()
+    found: list[Path] = []
+    for path in sorted(PATCH_HELP_DIR.iterdir(), key=lambda item: item.name.lower()):
+        if not path.is_file() or not path.name.lower().endswith(".dylib"):
+            continue
+        if path.resolve() == primary_path:
+            continue
+        found.append(path)
+    return found
+
+
 def _patch_dylib() -> Path | None:
     meta_path = PATCH_HELP_DIR / "current.json"
     try:
@@ -6004,17 +6018,21 @@ def patch_app_version(app_id: str, version: str, platform: str = "iphone") -> tu
     dylib = _patch_dylib()
     if dylib is None:
         return 503, {"error": "No patch file is available yet."}
+    extras = _patch_extra_dylibs(dylib)
     title = str(app.get("title") or "App").strip() or "App"
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{title}_v{row.get('versionString') or version}").strip("_") or "app"
     dest_name = f"{safe}-patched.ipa"
     dest = FILES_DIR / dest_name
-    stamp = f"{source.stat().st_mtime_ns}:{dylib.stat().st_mtime_ns}:{source.stat().st_size}"
+    stamp_parts = [f"{source.stat().st_mtime_ns}:{dylib.stat().st_mtime_ns}:{source.stat().st_size}"]
+    for extra in extras:
+        stamp_parts.append(f"{extra.name}:{extra.stat().st_mtime_ns}:{extra.stat().st_size}")
+    stamp = "|".join(stamp_parts)
     stamp_path = dest.with_suffix(".stamp")
     with PATCH_LOCK:
         fresh = dest.is_file() and stamp_path.is_file() and stamp_path.read_text(encoding="utf-8").strip() == stamp
         if not fresh:
             try:
-                _load_ipa_inject().inject_ipa(source, dylib, dest)
+                _load_ipa_inject().inject_ipa(source, dylib, dest, extras)
             except Exception as exc:  # noqa: BLE001 — return the inject error to the page
                 return 500, {"error": f"Could not put the patch into this IPA: {exc}"}
             stamp_path.write_text(stamp + "\n", encoding="utf-8")
@@ -6025,7 +6043,8 @@ def patch_app_version(app_id: str, version: str, platform: str = "iphone") -> tu
         "version": str(row.get("versionString") or version),
         "bundleId": str(app.get("bundleId") or ""),
         "icon": icon,
-        "fixed": PATCH_FIXED,
+        "fixed": "iCloud, app groups, Siri, VPN, and Premium" if extras else PATCH_FIXED,
+        "dylibs": [path.name for path in extras],
         "thanks": "Thanks mrzefv",
         "file": f"/files/{urllib.parse.quote(dest_name)}",
         "size": dest.stat().st_size if dest.is_file() else 0,
