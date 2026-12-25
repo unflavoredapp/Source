@@ -62,7 +62,7 @@ class WebLoginTest(unittest.TestCase):
         self.assertEqual(snap["requests"][0]["query"], "YouTube")
         self.assertEqual(snap["library"], ["job_ready1"])
         self.assertTrue(token.startswith("ILIB-"))
-        self.assertEqual(app_server.free_decrypts_left(user), 15)
+        self.assertEqual(app_server.free_decrypts_left(user), 25)
         self.assertFalse(app_server.is_site_admin(user))
 
     def test_profile_photo_picks_the_largest_size(self) -> None:
@@ -86,7 +86,7 @@ class WebLoginTest(unittest.TestCase):
         status = app_server.request_status(admin)
         self.assertTrue(status["unlimited"])
         guest = {"id": 8, "username": "guest", "firstName": "Guest"}
-        for _ in range(15):
+        for _ in range(25):
             app_server.add_decrypt_request(guest, "YouTube", consume=True)
         self.assertEqual(app_server.free_decrypts_left(guest), 0)
         self.assertEqual(app_server.free_bytes_left(guest), app_server.FREE_DECRYPT_BYTES)
@@ -99,7 +99,7 @@ class WebLoginTest(unittest.TestCase):
         self.assertTrue(app_server.request_status(admin)["founder"])
         self.assertTrue(app_server.request_status(staff)["staff"])
         self.assertFalse(app_server.request_status(staff)["founder"])
-        self.assertEqual(app_server.request_status(guest)["freeDecrypts"], 15)
+        self.assertEqual(app_server.request_status(guest)["freeDecrypts"], 25)
         self.assertFalse(app_server.is_site_staff(guest))
 
 

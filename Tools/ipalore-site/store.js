@@ -1115,6 +1115,7 @@
     var idMatch = value.match(/\/id(\d{5,})/i) || value.match(/^(\d{6,})$/);
     if (idMatch) return "/request?q=" + encodeURIComponent(idMatch[1]);
     if (/^https:\/\/apps\.apple\.com\//i.test(value)) return "/request?q=" + encodeURIComponent(value);
+    if (/^https:\/\/testflight\.apple\.com\//i.test(value)) return "/request?q=" + encodeURIComponent(value);
     return "";
   }
 
@@ -1482,6 +1483,31 @@
     });
   }
 
+  function homeQuotaText(data) {
+    data = data || {};
+    if (data.unlimited) return "Unlimited";
+    var left = Number(data.freeDecryptsLeft || 0);
+    var text = left + " decrypt" + (left === 1 ? "" : "s") + " left";
+    if (data.signedIn && data.freeBytesLeft != null) {
+      var gb = (Number(data.freeBytesLeft) / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, "");
+      text += " · " + gb + " GB";
+    }
+    return text;
+  }
+
+  function paintHeroQuota() {
+    var who = $("heroWho");
+    var quota = $("heroQuota");
+    if (!who || !quota) return;
+    refreshLogin().then(function (user) {
+      who.textContent = user ? (user.username ? "@" + user.username : (user.firstName || "Account")) : "Guest";
+      return fetch("/api/quota", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (data) {
+        quota.textContent = homeQuotaText(data);
+        if (data && data.signedIn && data.name) who.textContent = data.name;
+      });
+    }).catch(function () {});
+  }
+
   function quotaHint(data) {
     data = data || {};
     var decrypts = Number(data.freeDecryptsLeft || 0);
@@ -1496,7 +1522,7 @@
     refreshLogin().then(function (user) {
       if (!user) {
         status.hidden = false;
-        status.textContent = "Guests get 1 decrypt a day. Log in for 15.";
+        status.textContent = "Guests get 10 decrypts a day. Log in for 25.";
         return;
       }
       fetch("/api/account/request-status", { credentials: "same-origin" })
@@ -2220,6 +2246,7 @@
     document.addEventListener("click", closeMenu);
     paintPageIcons(page);
     paintRegisteredUsers();
+    if (page === "home") paintHeroQuota();
     if (page === "request") renderRequest();
     if (page === "diagnostics") renderDiagnostics();
     if (page === "library") renderLibrary();

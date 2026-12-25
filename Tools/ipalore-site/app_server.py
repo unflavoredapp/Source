@@ -813,7 +813,7 @@ def account_snapshot(user: dict) -> dict:
         handle.close()
 
 
-FREE_DECRYPTS = 15
+FREE_DECRYPTS = 25
 FREE_DECRYPT_BYTES = 4 * 1024 * 1024 * 1024
 FREE_DECRYPT_WINDOW_S = 24 * 3600
 # Same Telegram operator the store bot treats as admin.
@@ -1924,7 +1924,7 @@ def _decrypted_versions(app: dict, platform: str = "iphone") -> dict:
     return found
 
 
-GUEST_DECRYPTS = 1
+GUEST_DECRYPTS = 10
 GUEST_DECRYPT_WINDOW_S = 24 * 3600
 
 
@@ -1942,6 +1942,25 @@ def _guest_decrypt_stamps(data: dict) -> list[dict]:
             kept.append(row)
     data["guestDecrypts"] = kept
     return kept
+
+
+def quota_payload(user: dict | None, guest_id: str = "", ip: str = "") -> dict:
+    if user and user.get("id"):
+        data = request_status(user)
+        data["signedIn"] = True
+        data["guest"] = False
+        username = str(user.get("username") or "").strip()
+        data["name"] = ("@" + username) if username else str(user.get("firstName") or "Account")
+        return data
+    return {
+        "signedIn": False,
+        "guest": True,
+        "name": "Guest",
+        "freeDecrypts": GUEST_DECRYPTS,
+        "freeDecryptsLeft": guest_decrypts_left(guest_id, ip),
+        "unlimited": False,
+        "windowHours": 24,
+    }
 
 
 def guest_decrypts_left(guest_id: str, ip: str = "") -> int:
@@ -2133,7 +2152,7 @@ def guest_request_version(
     left = guest_decrypts_left(guest_id, ip)
     if left <= 0:
         return 429, {
-            "error": "Guest decrypt limit reached. Log in for 15 decrypts a day.",
+            "error": "Guest decrypt limit reached. Log in for 25 decrypts a day.",
             "freeDecryptsLeft": 0,
             "guest": True,
         }
@@ -6476,6 +6495,12 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self._json(401, {"error": "signed_out"})
             return self._json(200, account_snapshot(user))
+        if path in ("/api/quota",):
+            user = current_web_user(self)
+            guest_id, guest_cookie = ("", None)
+            if not user:
+                guest_id, guest_cookie = guest_id_from(self)
+            return self._json(200, quota_payload(user, guest_id, self._client_ip() if guest_id else ""), guest_cookie)
         if path in ("/api/account/request-status",):
             user = current_web_user(self)
             if not user:

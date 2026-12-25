@@ -107,14 +107,14 @@ class AppVersionTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["status"], "download")
         self.assertEqual(payload["file"], APP["file"])
-        self.assertEqual(app_server.free_decrypts_left(user), 14)
+        self.assertEqual(app_server.free_decrypts_left(user), 24)
         saved = app_server.account_snapshot(user)["requests"][0]
         self.assertEqual(saved["file"], APP["file"])
         self.assertTrue(saved["ready"])
 
     def test_user_without_decrypts_waits_for_staff(self) -> None:
         user = {"id": 22, "username": "listener", "firstName": "Lis"}
-        for _ in range(15):
+        for _ in range(25):
             app_server.add_decrypt_request(user, "YouTube", consume=True)
         chosen = {
             "adamId": "921765888",
@@ -140,7 +140,7 @@ class AppVersionTest(unittest.TestCase):
         self.assertEqual(denied[0], 200)
         self.assertEqual(app_server.list_decrypt_approvals(), [])
 
-    def test_guest_gets_one_decrypt_a_day(self) -> None:
+    def test_guest_gets_ten_decrypts_a_day(self) -> None:
         chosen = {
             "adamId": "921765888",
             "bundleId": "com.audiomack.iphone",
@@ -157,7 +157,7 @@ class AppVersionTest(unittest.TestCase):
         other["versionString"] = "8.11.0"
         guest_id = "a" * 32
         with mock.patch.object(app_server, "_library_row", return_value=APP), mock.patch.object(
-            app_server, "_chosen_store_version", side_effect=lambda app, version_id, platform="iphone": chosen if version_id == "guest-new" else other
+            app_server, "_chosen_store_version", side_effect=lambda app, version_id, platform="iphone": chosen if version_id == "guest-new" else dict(other, versionId=version_id)
         ), mock.patch.object(app_server, "_decrypted_versions", return_value={}), mock.patch.object(
             app_server, "bot_capacity", return_value={"available": True}
         ), mock.patch.object(app_server, "queue_owner_decrypt", return_value={"jobId": "job_guest1"}):
@@ -165,13 +165,18 @@ class AppVersionTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(payload["status"], "queued")
             self.assertEqual(payload["jobId"], "job_guest1")
-            self.assertEqual(payload["freeDecryptsLeft"], 0)
+            self.assertEqual(payload["freeDecryptsLeft"], 9)
+            for index in range(9):
+                version_id = "guest-more-" + str(index)
+                extra, extra_payload = app_server.guest_request_version(guest_id, "203.0.113.10", app_id="job_audio", version_id=version_id)
+                self.assertEqual(extra, 200, extra_payload)
+            self.assertEqual(app_server.guest_decrypts_left(guest_id, "203.0.113.10"), 0)
             blocked_ip, blocked_payload = app_server.guest_request_version("b" * 32, "203.0.113.10", app_id="job_audio", version_id="guest-other")
             self.assertEqual(blocked_ip, 429)
-            self.assertIn("15 decrypts", blocked_payload["error"])
+            self.assertIn("25 decrypts", blocked_payload["error"])
             blocked_guest, _blocked = app_server.guest_request_version(guest_id, "198.51.100.20", app_id="job_audio", version_id="guest-other")
             self.assertEqual(blocked_guest, 429)
-        self.assertEqual(app_server.guest_decrypts_left("c" * 32, "203.0.113.99"), 1)
+        self.assertEqual(app_server.guest_decrypts_left("c" * 32, "203.0.113.99"), 10)
 
     def test_guest_download_of_a_ready_ipa_does_not_use_the_daily_decrypt(self) -> None:
         chosen = {
@@ -196,7 +201,7 @@ class AppVersionTest(unittest.TestCase):
             status, payload = app_server.guest_request_version(guest_id, "203.0.113.40", app_id="job_audio", version_id="old")
         self.assertEqual(status, 200)
         self.assertEqual(payload["status"], "download")
-        self.assertEqual(app_server.guest_decrypts_left(guest_id, "203.0.113.40"), 1)
+        self.assertEqual(app_server.guest_decrypts_left(guest_id, "203.0.113.40"), 10)
 
 
 if __name__ == "__main__":
