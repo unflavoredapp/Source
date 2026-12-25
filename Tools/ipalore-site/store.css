@@ -869,6 +869,7 @@ button, input { font: inherit; }
 .patch-card.tweak-result strong,
 .patch-card.tweak-result p {
   overflow-wrap: break-word;
+  word-break: normal;
 }
 .tweak-go,
 .tweak-back {

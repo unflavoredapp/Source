@@ -712,6 +712,7 @@
     var row = selectedVersion();
     if (!card) return;
     card.hidden = false;
+    card.classList.add("tweak-result");
     if (!row && appVersionState.versions.length) {
       patchNotice(card, "Pick a version first", "Choose the version you want to patch from the version list.");
       return;
