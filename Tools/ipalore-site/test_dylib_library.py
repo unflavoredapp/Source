@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -67,8 +68,36 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn('id="rail"', script)
         self.assertIn("Filter apps...", script)
         self.assertIn("openGroup = group.key", script)
-        self.assertIn("choose a repo", script)
         self.assertIn("repo: inspectRepo", script)
+        self.assertIn("function librarySets(group)", script)
+        self.assertIn("function sourceSetName(item)", script)
+        self.assertIn("Filter sets...", script)
+        self.assertIn("aria-expanded", script)
+        self.assertIn("const q = openGroup ? '' : $('filter').value.toLowerCase();", script)
+        self.assertNotIn("choose a repo", script)
+        self.assertNotIn("function dylibCategory(item)", script)
+
+    def test_same_repo_keeps_differently_named_sets_apart(self) -> None:
+        script = Path(__file__).with_name("dylib-library.js").read_text(encoding="utf-8")
+        start = script.index("function repoSetKey")
+        end = script.index("function groups()")
+        program = (
+            "function repoSetName(item) { return String(item.repoName || item.repo || 'Saved library'); }\n"
+            + script[start:end]
+            + """
+const sets = librarySets({rows: [
+  {name: 'Shaders.dylib', app: 'Spotify', folder: 'Spotify (com.spotify.client)', bundleId: 'com.spotify.client', repo: 'https://repo.example/a.json', repoName: 'Alan', set: 'abc'},
+  {name: 'zxPluginsInject.dylib', app: 'Vitrine (v1.0.0 Beta 27 - Patched) IPAVault', folder: 'Vitrine (com.spotify.client)', bundleId: 'com.spotify.client', repo: 'https://repo.example/a.json', repoName: 'Alan', set: 'abc'},
+  {name: 'Other.dylib', app: 'Spotify', folder: 'Spotify (com.spotify.client)', bundleId: 'com.spotify.client', repo: 'https://repo.example/b.json', repoName: 'Other Repo', set: 'def'}
+]});
+if (sets.length !== 3) throw new Error(JSON.stringify(sets.map(set => set.name)));
+if (sets.map(set => set.name + ' / ' + set.repoName).join('|') !== 'Spotify / Alan|Vitrine (v1.0.0 Beta 27 - Patched) IPAVault / Alan|Spotify / Other Repo') {
+  throw new Error(JSON.stringify(sets.map(set => set.name + ' / ' + set.repoName)));
+}
+"""
+        )
+        result = subprocess.run(["node", "-e", program], check=False, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
     def test_reads_dylibs_from_inside_an_ipa(self) -> None:
         ipa = TMP_PATH / "sample.ipa"
