@@ -183,20 +183,6 @@ button, input { font: inherit; }
   height: 16px;
   object-fit: contain;
 }
-.hero-login {
-  width: min(420px, 100%);
-  margin: 22px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 14px;
-  text-align: left;
-}
-.hero-login:not([hidden]) + .hero-box { margin-top: 8px; }
-.hero-login a {
-  color: var(--blue);
-  text-decoration: none;
-  font-weight: 600;
-}
 .hero-search {
   width: 100%;
   position: relative;

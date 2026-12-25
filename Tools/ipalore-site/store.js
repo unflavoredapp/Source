@@ -1504,8 +1504,6 @@
       return fetch("/api/quota", { credentials: "same-origin" }).then(function (res) { return res.json(); }).then(function (data) {
         quota.textContent = homeQuotaText(data);
         if (data && data.signedIn && data.name) who.textContent = data.name;
-        var login = $("heroLogin");
-        if (login) login.hidden = !!(data && data.signedIn);
       });
     }).catch(function () {});
   }
