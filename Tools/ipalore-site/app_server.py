@@ -1944,6 +1944,25 @@ def _guest_decrypt_stamps(data: dict) -> list[dict]:
     return kept
 
 
+def quota_payload(user: dict | None, guest_id: str = "", ip: str = "") -> dict:
+    if user and user.get("id"):
+        data = request_status(user)
+        data["signedIn"] = True
+        data["guest"] = False
+        username = str(user.get("username") or "").strip()
+        data["name"] = ("@" + username) if username else str(user.get("firstName") or "Account")
+        return data
+    return {
+        "signedIn": False,
+        "guest": True,
+        "name": "Guest",
+        "freeDecrypts": GUEST_DECRYPTS,
+        "freeDecryptsLeft": guest_decrypts_left(guest_id, ip),
+        "unlimited": False,
+        "windowHours": 24,
+    }
+
+
 def guest_decrypts_left(guest_id: str, ip: str = "") -> int:
     guest_id = str(guest_id or "").strip()
     ip = str(ip or "").strip()
@@ -6476,6 +6495,12 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self._json(401, {"error": "signed_out"})
             return self._json(200, account_snapshot(user))
+        if path in ("/api/quota",):
+            user = current_web_user(self)
+            guest_id, guest_cookie = ("", None)
+            if not user:
+                guest_id, guest_cookie = guest_id_from(self)
+            return self._json(200, quota_payload(user, guest_id, self._client_ip() if guest_id else ""), guest_cookie)
         if path in ("/api/account/request-status",):
             user = current_web_user(self)
             if not user:
