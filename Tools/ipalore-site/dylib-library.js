@@ -1,31 +1,32 @@
 // Load with: <script src="dylib-library.js" defer></script>
 (() => {
-document.head.insertAdjacentHTML('beforeend', `<meta name="viewport" content="width=device-width,initial-scale=1"><style>
-body{font:16px -apple-system,system-ui,sans-serif;background:#121212;color:#eee;margin:0;padding:16px}
-  form{display:flex;gap:8px}
-  input{flex:1;min-width:0;padding:12px;border:0;border-radius:10px;background:#2a2a2c;color:#eee;font-size:16px}
-  button,.dl,.open{padding:12px 18px;border:0;border-radius:99px;background:#5289f5;color:#fff;font-size:16px;text-decoration:none}
-  .card{background:#1e1e20;border-radius:12px;padding:14px;margin-top:10px;overflow-wrap:anywhere}
-  .meta{color:#999;font-size:13px;margin:6px 0 12px}
-  .file{display:block;margin-top:10px;color:#999;font-size:13px}
-  #file{display:block;width:100%;margin-top:6px;box-sizing:border-box}
-  .pick{display:flex;gap:10px;align-items:flex-start}
-  .pick input{width:auto;flex:none;margin-top:4px}
-  #add{margin-top:12px}
-  #back{margin:12px 0 0;background:#2a2a2c}
-  .app{display:block;width:100%;text-align:left;background:#1e1e20;color:#eee;border-radius:12px;padding:14px;margin-top:10px}
-  .app strong{display:block;font-size:17px}
+document.head.insertAdjacentHTML('beforeend', `<style>
+  .dylib-page{padding:8px 16px 12px}
+  .dylib-page h1{margin:8px 0 16px;font-size:28px;font-weight:500}
+  .dylib-page form{display:flex;gap:8px}
+  .dylib-page input{flex:1;min-width:0;padding:12px;border:0;border-radius:10px;background:#2a2a2c;color:#eee;font-size:16px}
+  .dylib-page button,.dylib-page .dl,.dylib-page .open{padding:12px 18px;border:0;border-radius:99px;background:#5289f5;color:#fff;font-size:16px;text-decoration:none}
+  .dylib-page .card{background:#1e1e20;border-radius:12px;padding:14px;margin-top:10px;overflow-wrap:anywhere}
+  .dylib-page .meta{color:#999;font-size:13px;margin:6px 0 12px}
+  .dylib-page .file{display:block;margin-top:10px;color:#999;font-size:13px}
+  .dylib-page #file{display:block;width:100%;margin-top:6px;box-sizing:border-box}
+  .dylib-page .pick{display:flex;gap:10px;align-items:flex-start}
+  .dylib-page .pick input{width:auto;flex:none;margin-top:4px}
+  .dylib-page #add{margin-top:12px}
+  .dylib-page #back{margin:12px 0 0;background:#2a2a2c}
+  .dylib-page .app{display:block;width:100%;text-align:left;background:#1e1e20;color:#eee;border-radius:12px;padding:14px;margin-top:10px}
+  .dylib-page .app strong{display:block;font-size:17px}
   #rail{position:fixed;right:2px;top:46%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;z-index:2;touch-action:none;padding:6px 0}
-  #rail button{padding:0;width:28px;min-height:22px;border-radius:6px;background:transparent;color:#5289f5;font-size:14px;font-weight:700;line-height:22px}
+  #rail button{padding:0;width:28px;min-height:22px;border:0;border-radius:6px;background:transparent;color:#5289f5;font-size:14px;font-weight:700;line-height:22px}
   body.grouped{padding-right:36px}
-  .repo{margin:18px 0 0;color:#999;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
-  .set{display:block;width:100%;text-align:left;background:#1e1e20;color:#eee;border-radius:12px;padding:14px;margin-top:10px}
-  .set strong{display:block;font-size:17px}
-  .set[aria-expanded="true"]{border-radius:12px 12px 0 0}
-  .drop{background:#18181a;border-radius:0 0 12px 12px;padding:0 10px 10px;margin-top:0}
-  .drop .card{background:#1e1e20}
+  .dylib-page .repo{margin:18px 0 0;color:#999;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+  .dylib-page .set{display:block;width:100%;text-align:left;background:#1e1e20;color:#eee;border-radius:12px;padding:14px;margin-top:10px}
+  .dylib-page .set strong{display:block;font-size:17px}
+  .dylib-page .set[aria-expanded="true"]{border-radius:12px 12px 0 0}
+  .dylib-page .drop{background:#18181a;border-radius:0 0 12px 12px;padding:0 10px 10px;margin-top:0}
+  .dylib-page .drop .card{background:#1e1e20}
 </style>`);
-document.body.insertAdjacentHTML('beforeend', `
+(document.getElementById('dylibPage') || document.body).insertAdjacentHTML('beforeend', `
 <h1>Dylib library</h1>
 <form id="form">
   <input id="repo" value="dylibs.json" placeholder="JSON URL or dylibs.json" autocapitalize="off" autocorrect="off" required>
