@@ -44,6 +44,8 @@ class HomeQuotaTest(unittest.TestCase):
         self.assertIn("/icons/testflight.png", html)
         self.assertIn("TestFlight link", html)
         self.assertIn('id="heroLogin"', html)
+        self.assertLess(html.index('id="heroLogin"'), html.index('id="searchForm"'))
+        self.assertLess(html.index('id="heroLogin"'), html.index('class="hero-box"'))
         self.assertIn("Log in</a> for 25 decrypts a day", html)
         self.assertIn("10 decrypts left", html)
         self.assertIn('id="searchForm"', html)
