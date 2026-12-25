@@ -2230,7 +2230,7 @@
       if (page === "home") renderHome();
       else if (page === "apps") renderApps();
       else if (page === "app") renderApp();
-      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg") paintFooter(apps);
+      else if (page === "request" || page === "library" || page === "requests" || page === "settings" || page === "password" || page === "upgrade" || page === "redeem" || page === "imsg" || page === "dylibs") paintFooter(apps);
     }).catch(function () {
       var empty = $("empty") || $("recent");
       if (empty) empty.textContent = "Library unavailable.";
