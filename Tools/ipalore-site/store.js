@@ -444,21 +444,26 @@
         "<img class=\"wash\" alt=\"\" src=\"" + esc(wash) + "\">" +
         "<div class=\"shade\"></div>" +
         "<div class=\"banner-row\">" +
+          "<div class=\"banner-side\">" +
+            "<div class=\"banner-side-row\">" +
+              "<a class=\"verify-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">" +
+                "<img src=\"/verify-icon.png\" alt=\"\">" +
+                "<span class=\"verify-caption\">Verified<svg class=\"verify-check\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"#3d8bfd\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M2.2 6.2l2.3 2.3 5.3-5.2\"/></svg></span>" +
+              "</a>" +
+            "</div>" +
+            "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
+            "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
+            "<div class=\"patch-actions\">" +
+              "<button class=\"patch-icon\" id=\"tweakAsk\" type=\"button\" aria-haspopup=\"dialog\">" + uiIcon("sparkle") + "<span>Tweak it</span></button>" +
+              "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\">" + uiIcon("patch-mark") + "<span>Need a Patch?</span></button>" +
+            "</div>" +
+          "</div>" +
           "<div class=\"who\">" +
             "<img id=\"detailIcon\" data-fallback" + (storeIconOf(app) ? " data-store-icon=\"" + esc(storeIconOf(app)) + "\"" : "") + " src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
             "<div><h1>" + esc(app.title || "App") + "</h1>" + (app.bundleId ? "<p class=\"bundle-id\">" + esc(app.bundleId) + "</p>" : "") + "<p>" + esc(app.seller || "FairDump") + "</p></div>" +
           "</div>" +
-          "<div class=\"banner-side\">" +
-            "<div class=\"banner-side-row\">" +
-              "<a class=\"verify-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">App Verification</a>" +
-            "</div>" +
-            "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
-            "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
-            "<button class=\"patch-ask\" id=\"patchAsk\" type=\"button\">Need a Patch?</button>" +
-            "<button class=\"patch-ask\" id=\"tweakAsk\" type=\"button\">Tweak it</button>" +
-          "</div>" +
+          "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
         "</div>" +
-        "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
       "</section>" +
       "<div class=\"app-versions\">" +
         "<div id=\"versionAction\"><div class=\"download-slot\" aria-hidden=\"true\"></div></div>" +
@@ -483,7 +488,7 @@
         "<div class=\"meta\">" +
           "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\">" + uiIcon("list") + "<strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
           "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
-          "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/fairdump-logo.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
+          "<p><small>Decrypted</small><span class=\"by\"><img src=\"/fairdump-logo.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
         "</div>" +
         "<div class=\"patch-card\" id=\"patchCard\" hidden></div>" +
       "</div>" +
@@ -796,11 +801,48 @@
     });
   }
 
+  function closeTweakModal() {
+    var open = document.querySelector(".tweak-modal");
+    if (open) open.remove();
+    document.body.classList.remove("tweak-lock");
+    document.removeEventListener("keydown", onTweakModalKey);
+  }
+
+  function onTweakModalKey(event) {
+    if (event.key === "Escape") closeTweakModal();
+  }
+
+  function openTweakModal() {
+    closeTweakModal();
+    var modal = document.createElement("div");
+    modal.className = "tweak-modal";
+    modal.id = "tweakModal";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "tweakTitle");
+    modal.innerHTML =
+      "<div class=\"tweak-sheet\">" +
+        "<div class=\"tweak-sheet-head\">" +
+          "<h2 id=\"tweakTitle\">Tweak it</h2>" +
+          "<button type=\"button\" class=\"tweak-close\" aria-label=\"Close\">Close</button>" +
+        "</div>" +
+        "<div class=\"patch-card tweak-card\" id=\"tweakCard\"></div>" +
+      "</div>";
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal || (event.target && event.target.classList.contains("tweak-close"))) closeTweakModal();
+    });
+    document.body.appendChild(modal);
+    document.body.classList.add("tweak-lock");
+    document.addEventListener("keydown", onTweakModalKey);
+    var close = modal.querySelector(".tweak-close");
+    if (close) close.focus();
+    return $("tweakCard");
+  }
+
   function requestTweak(app) {
-    var card = $("patchCard");
+    var card = openTweakModal();
     var row = selectedVersion();
     if (!card) return;
-    card.hidden = false;
     if (!row && appVersionState.versions.length) {
       patchNotice(card, "Pick a version first", "Choose the version you want to tweak from the version list.");
       return;
