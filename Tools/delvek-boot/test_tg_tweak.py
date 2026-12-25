@@ -154,6 +154,26 @@ class TelegramTweakTests(unittest.TestCase):
             self.assertTrue(send.called)
             self.assertTrue(str(send.call_args[0][1]).endswith("-tweaked.ipa"))
 
+    def test_large_tweaked_ipa_is_copied_then_removed_from_the_channel(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dest = root / "Spotify-tweaked.ipa"
+            dest.write_bytes(b"x" * (50 * 1024 * 1024))
+            out: list[Outgoing] = []
+            bot = StoreBot(SessionBook(root / "sessions"), out.append, spawn=False, data_root=root, out_dir=root / "out")
+            deleted: list[int] = []
+            with mock.patch("delvek_boot.tg_user_send.available", return_value=True), mock.patch(
+                "delvek_boot.tg_user_send.download_channel_thumb", side_effect=RuntimeError("no thumb")
+            ), mock.patch(
+                "delvek_boot.tg_user_send.upload_to_channel", return_value=(-1001, 173)
+            ), mock.patch(
+                "delvek_boot.tg_user_send.delete_channel_message", side_effect=lambda mid, root=None: deleted.append(mid)
+            ), mock.patch.object(bot, "_paint_channel_post"):
+                bot._send_patched_ipa(9, dest, {"bundleId": "com.spotify.client", "version": "9.1.90"}, 167)
+            copied = [msg for msg in out if msg.copy_message_id == 173]
+            self.assertEqual(len(copied), 1)
+            self.assertEqual(deleted, [173])
+
 
 if __name__ == "__main__":
     unittest.main()

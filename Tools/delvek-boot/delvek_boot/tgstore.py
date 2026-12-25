@@ -3657,7 +3657,12 @@ class StoreBot:
                 copy_message_id=int(posted_id),
                 parse_mode="HTML",
             ))
+            try:
+                tg_user_send.delete_channel_message(int(posted_id), root=self.data_root)
+            except Exception as exc:  # noqa: BLE001 — the user already has the IPA
+                print(f"channel staging delete {posted_id}: {exc}", flush=True)
         except Exception as exc:  # noqa: BLE001
+            print(f"patched IPA send failed: {exc}", flush=True)
             self.emit(Outgoing(chat, f"Could not send the patched IPA: {exc}"))
 
     def _send_decrypt_log(self, chat: int, user_id: int, log_id: str) -> None:
@@ -4624,5 +4629,12 @@ class StoreBot:
         if not self.spawn:
             fn()
             return
-        threading.Thread(target=fn, daemon=True).start()
+
+        def _guarded() -> None:
+            try:
+                fn()
+            except Exception as exc:  # noqa: BLE001 — keep the bot polling
+                print(f"bot job failed: {exc}", flush=True)
+
+        threading.Thread(target=_guarded, daemon=True).start()
 
