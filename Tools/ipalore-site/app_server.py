@@ -5951,7 +5951,7 @@ def dylib_library_manifest() -> dict:
     if PATCH_HELP_DIR.is_dir():
         for path in sorted(PATCH_HELP_DIR.iterdir(), key=lambda item: item.name.lower()):
             if path.is_file() and path.name.lower().endswith(".dylib"):
-                add_row(path)
+                add_row(path, "", "FairDumpPatch")
     rows.sort(key=lambda row: (row.get("folder") or "", row["name"].lower()))
     return {"dylibs": rows}
 
@@ -6032,7 +6032,14 @@ def patch_app_version(app_id: str, version: str, platform: str = "iphone") -> tu
     }
 
 
-def tweak_app_version(app_id: str, version: str, platform: str = "iphone", repo_set: str = "") -> tuple:
+def tweak_app_version(
+    app_id: str,
+    version: str,
+    platform: str = "iphone",
+    repo_set: str = "",
+    selected: list | None = None,
+    list_only: bool = False,
+) -> tuple:
     app = _library_row(app_id)
     if not app:
         return 404, {"error": "That IPA is not in the library."}
@@ -6058,22 +6065,37 @@ def tweak_app_version(app_id: str, version: str, platform: str = "iphone", repo_
     if not sets:
         return 404, {"error": "No acquired dylibs for this app name or bundle ID."}
     repo_set = str(repo_set or "").strip()
-    if len(sets) > 1 and not repo_set:
-        return 409, {
-            "error": "Choose a repo set.",
-            "sets": [
-                {
-                    "id": row["id"],
-                    "name": row["name"],
-                    "repo": row["repo"],
-                    "repoName": row.get("repoName") or "",
-                    "icon": _repo_icon_url(row.get("repo") or ""),
-                    "dylibs": [path.name for path in row["dylibs"]],
-                }
-                for row in sets
-            ],
+    set_rows = [
+        {
+            "id": row["id"],
+            "name": row["name"],
+            "repo": row["repo"],
+            "repoName": row.get("repoName") or "",
+            "icon": _repo_icon_url(row.get("repo") or ""),
+            "dylibs": [path.name for path in row["dylibs"]],
         }
+        for row in sets
+    ]
+    if list_only:
+        return 200, {"ok": True, "sets": set_rows}
+    if len(sets) > 1 and not repo_set:
+        return 409, {"error": "Choose a repo set.", "sets": set_rows}
     dylibs = acquired_dylibs_for_app(title, bundle_id, repo_set if len(sets) > 1 else "")
+    if selected is not None:
+        wanted = []
+        seen_names = set()
+        for name in selected:
+            clean = str(name or "").strip()
+            if not clean or clean in seen_names:
+                continue
+            seen_names.add(clean)
+            wanted.append(clean)
+        allowed = {path.name for path in dylibs}
+        if any(name not in allowed for name in wanted):
+            return 400, {"error": "Choose dylibs from that set."}
+        dylibs = [path for path in dylibs if path.name in seen_names]
+        if not dylibs:
+            return 400, {"error": "Mark at least one dylib."}
     if not dylibs:
         return 404, {"error": "No acquired dylibs for this app name or bundle ID."}
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{title}_v{row.get('versionString') or version}").strip("_") or "app"
@@ -6633,11 +6655,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, payload)
         if path in ("/api/app/tweak",):
             body = self._read_json() or {}
+            selected = body.get("dylibs")
             status, payload = tweak_app_version(
                 str(body.get("id") or ""),
                 str(body.get("version") or ""),
                 str(body.get("platform") or "iphone"),
                 str(body.get("set") or ""),
+                selected if isinstance(selected, list) else None,
+                bool(body.get("list")),
             )
             return self._json(status, payload)
         if path in ("/api/guest/app-version", "/api/guest/request"):

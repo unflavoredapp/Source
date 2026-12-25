@@ -41,6 +41,7 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertEqual(len(manifest["dylibs"]), 1)
         row = manifest["dylibs"][0]
         self.assertEqual(row["name"], "FairDumpPatch 2.dylib")
+        self.assertEqual(row["app"], "FairDumpPatch")
         self.assertEqual(row["size"], len(payload))
         self.assertEqual(row["sha256"], hashlib.sha256(payload).hexdigest())
         self.assertEqual(row["url"], "/dylibs/FairDumpPatch%202.dylib")
