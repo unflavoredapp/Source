@@ -137,6 +137,15 @@ class TgUserSendTests(unittest.TestCase):
             patched=True,
         )
         self.assertIn("Patched: yes", patched_caption)
+        added_caption = result_card_caption(
+            bundle_id="com.spotify.client",
+            version="9.1.90",
+            min_os="",
+            store_url="",
+            patched=True,
+            added=["Shaders.dylib", "spotifyglass.dylib"],
+        )
+        self.assertIn("Patched: yes\nShaders.dylib\nspotifyglass.dylib", added_caption)
 
     def test_ipa_caption_fields(self) -> None:
         import plistlib

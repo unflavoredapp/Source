@@ -169,9 +169,16 @@ class TelegramTweakTests(unittest.TestCase):
             ), mock.patch(
                 "delvek_boot.tg_user_send.delete_channel_message", side_effect=lambda mid, root=None: deleted.append(mid)
             ), mock.patch.object(bot, "_paint_channel_post"):
-                bot._send_patched_ipa(9, dest, {"bundleId": "com.spotify.client", "version": "9.1.90"}, 167)
+                bot._send_patched_ipa(
+                    9,
+                    dest,
+                    {"bundleId": "com.spotify.client", "version": "9.1.90"},
+                    167,
+                    added=["Shaders.dylib", "spotifyglass.dylib"],
+                )
             copied = [msg for msg in out if msg.copy_message_id == 173]
             self.assertEqual(len(copied), 1)
+            self.assertIn("Patched: yes\nShaders.dylib\nspotifyglass.dylib", copied[0].text)
             self.assertEqual(deleted, [173])
 
 

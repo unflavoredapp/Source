@@ -749,6 +749,7 @@ def result_card_caption(
     build_id: str = "",
     release_date: str = "",
     expiration_date: str = "",
+    added: list[str] | None = None,
 ) -> str:
     """Flat English IPA card. No emoji and no markup."""
     del min_os, store_url, platform, premium
@@ -768,6 +769,11 @@ def result_card_caption(
     if elapsed_s is not None:
         lines.append(f"Time: {format_duration(elapsed_s)}")
     lines.append("Patched: yes" if patched else "Patched: no")
+    if patched:
+        for name in added or []:
+            clean = str(name or "").strip()
+            if clean:
+                lines.append(clean)
     return "\n".join(lines)
 
 
@@ -784,6 +790,7 @@ def build_result_caption(
     ipa: Path | None = None,
     adam: str = "",
     evid: str = "",
+    added: list[str] | None = None,
 ) -> str:
     """Caption for a delivered IPA, filled from the package when it is available."""
     fields = card_caption_fields(
@@ -806,6 +813,7 @@ def build_result_caption(
         build_id=fields["build_id"],
         release_date=fields["release_date"],
         expiration_date=fields["expiration_date"],
+        added=added,
     )
 
 
@@ -3560,7 +3568,7 @@ class StoreBot:
         except Exception as exc:  # noqa: BLE001 — tell the user and keep the bot up
             self.emit(Outgoing(chat, f"Could not tweak this IPA: {exc}"))
             return
-        self._send_patched_ipa(chat, dest, card, int(message_id))
+        self._send_patched_ipa(chat, dest, card, int(message_id), added=[path.name for path in dylibs])
 
     def _patch_help_ipa(self, chat: int, message_id: str) -> None:
         from . import ipa_inject
@@ -3586,9 +3594,17 @@ class StoreBot:
         except Exception as exc:  # noqa: BLE001 — tell the user and keep the bot up
             self.emit(Outgoing(chat, f"Could not put the patch into this IPA: {exc}"))
             return
-        self._send_patched_ipa(chat, dest, card, int(message_id))
+        added = [ipa_inject.DYLIB_NAME] + [path.name for path in extras]
+        self._send_patched_ipa(chat, dest, card, int(message_id), added=added)
 
-    def _send_patched_ipa(self, chat: int, dest: Path, card: dict, source_message_id: int) -> None:
+    def _send_patched_ipa(
+        self,
+        chat: int,
+        dest: Path,
+        card: dict,
+        source_message_id: int,
+        added: list[str] | None = None,
+    ) -> None:
         size = dest.stat().st_size if dest.is_file() else 0
         if size <= 0:
             self.emit(Outgoing(chat, "Patched IPA is missing."))
@@ -3614,6 +3630,7 @@ class StoreBot:
             ipa=dest,
             adam=str(card.get("adamId") or ""),
             evid=str(card.get("evid") or ""),
+            added=added,
         )
         user_caption = build_result_caption(
             bundle_id=bundle_id,
@@ -3626,6 +3643,7 @@ class StoreBot:
             ipa=dest,
             adam=str(card.get("adamId") or ""),
             evid=str(card.get("evid") or ""),
+            added=added,
         )
         if size <= 49 * 1024 * 1024 or not tg_user_send.available(self.data_root):
             if size > 49 * 1024 * 1024:
