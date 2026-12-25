@@ -68,41 +68,32 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn('id="rail"', script)
         self.assertIn("Filter apps...", script)
         self.assertIn("openGroup = group.key", script)
-        self.assertIn("choose a repo", script)
         self.assertIn("repo: inspectRepo", script)
-        self.assertIn("function dylibCategory(item)", script)
-        self.assertIn("function renderCategorizedFiles(rows)", script)
+        self.assertIn("function librarySets(group)", script)
+        self.assertIn("function sourceSetName(item)", script)
+        self.assertIn("Filter sets...", script)
+        self.assertIn("aria-expanded", script)
         self.assertIn("const q = openGroup ? '' : $('filter').value.toLowerCase();", script)
-        self.assertIn('id="cats"', script)
-        self.assertIn("Appearance", script)
-        self.assertIn("Helpers", script)
+        self.assertNotIn("choose a repo", script)
+        self.assertNotIn("function dylibCategory(item)", script)
 
-    def test_spotify_files_sort_into_name_categories(self) -> None:
+    def test_same_repo_keeps_differently_named_sets_apart(self) -> None:
         script = Path(__file__).with_name("dylib-library.js").read_text(encoding="utf-8")
-        start = script.index("const CATEGORY_ORDER")
-        end = script.index("function fileHaystack")
+        start = script.index("function repoSetKey")
+        end = script.index("function groups()")
         program = (
-            script[start:end]
+            "function repoSetName(item) { return String(item.repoName || item.repo || 'Saved library'); }\n"
+            + script[start:end]
             + """
-const rows = [
-  {name: 'Shaders.dylib'},
-  {name: 'SpotifyAudioProbe.dylib'},
-  {name: 'spotifyglass.dylib'},
-  {name: 'SpotifyGlassAppGroups.dylib'},
-  {name: 'CrashFix.dylib'},
-  {name: 'zMENU.dylib'},
-  {name: 'FairDumpPatch 2.dylib'},
-  {name: 'Custom.dylib', category: 'Widgets'}
-];
-const mapped = Object.fromEntries(rows.map(row => [row.name, dylibCategory(row)]));
-if (mapped['Shaders.dylib'] !== 'Appearance') throw new Error(JSON.stringify(mapped));
-if (mapped['spotifyglass.dylib'] !== 'Appearance') throw new Error(JSON.stringify(mapped));
-if (mapped['SpotifyAudioProbe.dylib'] !== 'Audio') throw new Error(JSON.stringify(mapped));
-if (mapped['SpotifyGlassAppGroups.dylib'] !== 'Helpers') throw new Error(JSON.stringify(mapped));
-if (mapped['CrashFix.dylib'] !== 'Fixes') throw new Error(JSON.stringify(mapped));
-if (mapped['zMENU.dylib'] !== 'Interface') throw new Error(JSON.stringify(mapped));
-if (mapped['FairDumpPatch 2.dylib'] !== 'Other') throw new Error(JSON.stringify(mapped));
-if (mapped['Custom.dylib'] !== 'Widgets') throw new Error(JSON.stringify(mapped));
+const sets = librarySets({rows: [
+  {name: 'Shaders.dylib', app: 'Spotify', folder: 'Spotify (com.spotify.client)', bundleId: 'com.spotify.client', repo: 'https://repo.example/a.json', repoName: 'Alan', set: 'abc'},
+  {name: 'zxPluginsInject.dylib', app: 'Vitrine (v1.0.0 Beta 27 - Patched) IPAVault', folder: 'Vitrine (com.spotify.client)', bundleId: 'com.spotify.client', repo: 'https://repo.example/a.json', repoName: 'Alan', set: 'abc'},
+  {name: 'Other.dylib', app: 'Spotify', folder: 'Spotify (com.spotify.client)', bundleId: 'com.spotify.client', repo: 'https://repo.example/b.json', repoName: 'Other Repo', set: 'def'}
+]});
+if (sets.length !== 3) throw new Error(JSON.stringify(sets.map(set => set.name)));
+if (sets.map(set => set.name + ' / ' + set.repoName).join('|') !== 'Spotify / Alan|Vitrine (v1.0.0 Beta 27 - Patched) IPAVault / Alan|Spotify / Other Repo') {
+  throw new Error(JSON.stringify(sets.map(set => set.name + ' / ' + set.repoName)));
+}
 """
         )
         result = subprocess.run(["node", "-e", program], check=False, capture_output=True, text=True)
