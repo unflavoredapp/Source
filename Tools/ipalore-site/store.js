@@ -223,7 +223,7 @@
         "<div><h4>TRENDING IPAS</h4><ul>" + (trending || "<li>YouTube ipa</li>") + "</ul></div>" +
         "<div><h4>CONNECT</h4><ul>" +
           "<li><a href=\"/request\">Request decrypt</a></li>" +
-          "<li><a href=\"/dylibs\">Dylib library</a></li>" +
+          "<li class=\"dylib-library-link\" hidden><a href=\"/dylibs\">Dylib library</a></li>" +
           "<li><a href=\"https://t.me/FairDumpBot\" rel=\"noopener\">Telegram bot</a></li>" +
           "<li><a class=\"login\" href=\"/login\">Login</a></li>" +
         "</ul>" +
@@ -240,6 +240,18 @@
     var slot = $("footer");
     if (slot) slot.outerHTML = footerHtml(list);
     if (signedInUser) paintLoginLinks(signedInUser);
+    revealDylibLibraryLink();
+  }
+
+  function revealDylibLibraryLink() {
+    fetch("/api/account/request-status", { credentials: "same-origin" }).then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (status) {
+      if (!status || !(status.staff || status.founder)) return;
+      document.querySelectorAll(".dylib-library-link").forEach(function (link) {
+        link.hidden = false;
+      });
+    }).catch(function () {});
   }
 
   function bindIconFallback(root) {

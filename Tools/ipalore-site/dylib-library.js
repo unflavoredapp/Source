@@ -27,8 +27,13 @@ document.head.insertAdjacentHTML('beforeend', `<style>
   .dylib-page .set[aria-expanded="true"]{border-radius:12px 12px 0 0}
   .dylib-page .drop{background:#18181a;border-radius:0 0 12px 12px;padding:0 10px 10px;margin-top:0}
   .dylib-page .drop .dylib-card{background:#1e1e20}
+  .dylib-lock{max-width:420px;margin:48px auto 24px;text-align:center}
+  .dylib-lock img{width:72px;height:72px;object-fit:contain}
+  .dylib-lock h1{margin:16px 0 8px}
+  .dylib-lock p{color:#d1d1d6;font-size:15px;line-height:1.4}
+  .dylib-lock a{display:inline-block;margin-top:16px;padding:12px 18px;border-radius:99px;background:#5289f5;color:#fff;text-decoration:none}
 </style>`);
-(document.getElementById('dylibPage') || document.body).insertAdjacentHTML('beforeend', `
+const libraryMarkup = `
 <h1>Dylib library</h1>
 <form id="form">
   <input id="repo" value="dylibs.json" placeholder="JSON URL or dylibs.json" autocapitalize="off" autocorrect="off" required>
@@ -43,7 +48,26 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 <div id="list"></div>
 <div id="rail" hidden></div>
 <button id="add" type="button" hidden>Add checked to library</button>
-`);
+`;
+const lockMarkup = `
+<div class="dylib-lock">
+  <img src="/icons/encrypted.png?v=2" alt="">
+  <h1>Dylib library is locked</h1>
+  <p>This page is only for admin and staff. Guests and users can add dylibs with Tweak it on the app page.</p>
+  <a href="/login">Log in</a>
+</div>
+`;
+const pageRoot = document.getElementById('dylibPage') || document.body;
+async function libraryAccess() {
+  try {
+    const res = await fetch('/api/account/request-status', { credentials: 'same-origin' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return !!(data.staff || data.founder);
+  } catch (err) {
+    return false;
+  }
+}
 
 const $ = id => document.getElementById(id);
 let items = [];
@@ -502,6 +526,8 @@ async function loadUrl() {
   }
 }
 
+function startLibrary() {
+  pageRoot.insertAdjacentHTML('beforeend', libraryMarkup);
 $('form').addEventListener('submit', e => {
   e.preventDefault();
   loadUrl();
@@ -587,4 +613,13 @@ $('add').addEventListener('click', async () => {
   }
 });
 loadUrl();
+}
+
+libraryAccess().then(allowed => {
+  if (!allowed) {
+    pageRoot.innerHTML = lockMarkup;
+    return;
+  }
+  startLibrary();
+});
 })();
