@@ -76,6 +76,8 @@ class DylibLibraryTest(unittest.TestCase):
         self.assertIn("openGroup = group.key", script)
         self.assertIn("repo: inspectRepo", script)
         self.assertIn("function librarySets(group)", script)
+        self.assertIn("dylib-card", script)
+        self.assertNotIn("el('div', '', 'card')", script)
         self.assertIn("function sourceSetName(item)", script)
         self.assertIn("Filter sets...", script)
         self.assertIn("aria-expanded", script)

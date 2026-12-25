@@ -6,7 +6,9 @@ document.head.insertAdjacentHTML('beforeend', `<style>
   .dylib-page form{display:flex;gap:8px}
   .dylib-page input{flex:1;min-width:0;padding:12px;border:0;border-radius:10px;background:#2a2a2c;color:#eee;font-size:16px}
   .dylib-page button,.dylib-page .dl,.dylib-page .open{padding:12px 18px;border:0;border-radius:99px;background:#5289f5;color:#fff;font-size:16px;text-decoration:none}
-  .dylib-page .card{background:#1e1e20;border-radius:12px;padding:14px;margin-top:10px;overflow-wrap:anywhere}
+  .dylib-page .dylib-card{display:block;background:#1e1e20;border-radius:12px;padding:14px;margin-top:10px;overflow-wrap:anywhere}
+  .dylib-page .dylib-card strong{display:block;overflow:visible;text-overflow:unset;white-space:normal;font-size:16px}
+  .dylib-page .dylib-card .meta{display:block;white-space:normal;overflow-wrap:anywhere}
   .dylib-page .meta{color:#999;font-size:13px;margin:6px 0 12px}
   .dylib-page .file{display:block;margin-top:10px;color:#999;font-size:13px}
   .dylib-page #file{display:block;width:100%;margin-top:6px;box-sizing:border-box}
@@ -24,7 +26,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
   .dylib-page .set strong{display:block;font-size:17px}
   .dylib-page .set[aria-expanded="true"]{border-radius:12px 12px 0 0}
   .dylib-page .drop{background:#18181a;border-radius:0 0 12px 12px;padding:0 10px 10px;margin-top:0}
-  .dylib-page .drop .card{background:#1e1e20}
+  .dylib-page .drop .dylib-card{background:#1e1e20}
 </style>`);
 (document.getElementById('dylibPage') || document.body).insertAdjacentHTML('beforeend', `
 <h1>Dylib library</h1>
@@ -253,7 +255,7 @@ function renderGroupFiles() {
 }
 
 function dylibCard(i) {
-  const card = el('div', '', 'card');
+  const card = el('div', '', 'dylib-card');
   const link = el('a', 'Download', 'dl');
   link.href = i.url;
   const body = el('div', '');
@@ -291,7 +293,7 @@ function render() {
     $('list').replaceChildren(...items
       .filter(i => `${i.name} ${i.folder || ''} ${i.bundleId || ''}`.toLowerCase().includes(q))
       .map(i => {
-        const card = el('div', '', 'card');
+        const card = el('div', '', 'dylib-card');
         const open = el('button', 'Open IPA', 'open');
         open.type = 'button';
         open.addEventListener('click', () => openApp(i));
@@ -307,7 +309,7 @@ function render() {
   $('list').replaceChildren(...items
     .filter(i => `${i.name} ${i.folder || ''} ${i.bundleId || ''} ${i.license || ''}`.toLowerCase().includes(q))
     .map(i => {
-      const card = el('div', '', 'card');
+      const card = el('div', '', 'dylib-card');
       const link = el('a', 'Download', 'dl');
       link.href = i.url;
       const body = el('div', '');
