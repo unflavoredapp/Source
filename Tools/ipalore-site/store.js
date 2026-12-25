@@ -459,7 +459,7 @@
             "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
             "<div class=\"patch-actions\">" +
               "<button class=\"patch-icon\" id=\"tweakAsk\" type=\"button\">" + uiIcon("sparkle") + "<span>Tweak it</span></button>" +
-              "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\">" + uiIcon("pen") + "<span>Need a Patch?</span></button>" +
+              "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\">" + uiIcon("patch-mark") + "<span>Need a Patch?</span></button>" +
             "</div>" +
           "</div>" +
         "</div>" +
