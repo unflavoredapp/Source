@@ -5951,7 +5951,7 @@ def dylib_library_manifest() -> dict:
     if PATCH_HELP_DIR.is_dir():
         for path in sorted(PATCH_HELP_DIR.iterdir(), key=lambda item: item.name.lower()):
             if path.is_file() and path.name.lower().endswith(".dylib"):
-                add_row(path)
+                add_row(path, "", "FairDumpPatch")
     rows.sort(key=lambda row: (row.get("folder") or "", row["name"].lower()))
     return {"dylibs": rows}
 
