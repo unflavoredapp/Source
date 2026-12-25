@@ -450,12 +450,17 @@
           "</div>" +
           "<div class=\"banner-side\">" +
             "<div class=\"banner-side-row\">" +
-              "<a class=\"verify-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">App Verification</a>" +
+              "<a class=\"verify-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">" +
+                "<img src=\"/verify-icon.png\" alt=\"\">" +
+                "<span class=\"verify-caption\">Verified<svg class=\"verify-check\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path fill=\"none\" stroke=\"#3d8bfd\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M2.2 6.2l2.3 2.3 5.3-5.2\"/></svg></span>" +
+              "</a>" +
             "</div>" +
             "<p class=\"device-line device-icons\" id=\"deviceLine\"></p>" +
             "<p class=\"device-os\" id=\"deviceCompat\">" + esc(compat) + "</p>" +
-            "<button class=\"patch-ask\" id=\"patchAsk\" type=\"button\">Need a Patch?</button>" +
-            "<button class=\"patch-ask\" id=\"tweakAsk\" type=\"button\">Tweak it</button>" +
+            "<div class=\"patch-actions\">" +
+              "<button class=\"patch-icon\" id=\"tweakAsk\" type=\"button\">" + uiIcon("sparkle") + "<span>Tweak it</span></button>" +
+              "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\">" + uiIcon("pen") + "<span>Need a Patch?</span></button>" +
+            "</div>" +
           "</div>" +
         "</div>" +
         "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
@@ -483,7 +488,7 @@
         "<div class=\"meta\">" +
           "<p class=\"version-meta\"><small><span id=\"versionQuota\"></span>Versions</small><span class=\"version-select-wrap\"><button class=\"version-select-btn\" id=\"versionSelectBtn\" type=\"button\" aria-haspopup=\"listbox\" aria-expanded=\"false\">" + uiIcon("list") + "<strong id=\"detailVersion\">" + esc(app.version || "—") + "</strong><span class=\"version-chevron\" aria-hidden=\"true\"></span></button><span class=\"version-menu\" id=\"versionMenu\" role=\"listbox\" hidden></span></span></p>" +
           "<p><small>Updated at</small><strong>" + esc(ago(app.date) || "—") + "</strong></p>" +
-          "<p><small>Decrypted by</small><span class=\"by\"><img src=\"/fairdump-logo.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
+          "<p><small>Decrypted</small><span class=\"by\"><img src=\"/fairdump-logo.png\" alt=\"\"><strong>FairDumpBot</strong></span></p>" +
         "</div>" +
         "<div class=\"patch-card\" id=\"patchCard\" hidden></div>" +
       "</div>" +
