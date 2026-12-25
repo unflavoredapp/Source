@@ -1115,6 +1115,7 @@
     var idMatch = value.match(/\/id(\d{5,})/i) || value.match(/^(\d{6,})$/);
     if (idMatch) return "/request?q=" + encodeURIComponent(idMatch[1]);
     if (/^https:\/\/apps\.apple\.com\//i.test(value)) return "/request?q=" + encodeURIComponent(value);
+    if (/^https:\/\/testflight\.apple\.com\//i.test(value)) return "/request?q=" + encodeURIComponent(value);
     return "";
   }
 

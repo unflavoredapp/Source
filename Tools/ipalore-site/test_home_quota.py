@@ -37,12 +37,15 @@ class HomeQuotaTest(unittest.TestCase):
         self.assertIn("/icons/appletv.png", html)
         self.assertIn("/icons/watch.png", html)
         self.assertIn("/icons/vision.png", html)
+        self.assertIn("/icons/testflight.png", html)
+        self.assertIn("TestFlight link", html)
         self.assertIn('id="searchForm"', html)
         self.assertIn('id="browseBtn" href="/apps">Browse</a>', html)
         self.assertNotIn('form="searchForm">Search</button>', html)
         script = (ROOT / "store.js").read_text()
         self.assertIn('fetch("/api/quota"', script)
         self.assertIn("function paintHeroQuota", script)
+        self.assertIn("testflight\\.apple\\.com", script)
 
 
 if __name__ == "__main__":
