@@ -273,6 +273,12 @@ def _bot_download(token: str, file_id: str, dest: Path) -> int:
     return len(payload)
 
 
+def is_staging_ipa(file_name: str) -> bool:
+    """Patched and tweaked IPAs are copied to the user, then removed from the channel."""
+    lower = str(file_name or "").lower()
+    return lower.endswith("-patched.ipa") or lower.endswith("-tweaked.ipa")
+
+
 def ingest_channel_post(token: str, post: dict, *, bot_root: Path | None = None) -> None:
     """Save or refresh a channel IPA on the website, including files over 20 MB."""
     root = ingest_root()
@@ -282,6 +288,8 @@ def ingest_channel_post(token: str, post: dict, *, bot_root: Path | None = None)
     if not isinstance(doc, dict):
         return
     file_name = str(doc.get("file_name") or "file")
+    if is_staging_ipa(file_name):
+        return
     lower = file_name.lower()
     mime = str(doc.get("mime_type") or "").lower()
     if not (lower.endswith((".ipa", ".tipa")) or "ipa" in mime or lower.endswith(".zip")):

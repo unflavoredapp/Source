@@ -109,6 +109,73 @@ class PatchHelpTests(unittest.TestCase):
             self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/FairDumpBot?start=patchhelp")
             linked = result_card_keyboard(patch_message_id=136)
             self.assertEqual(linked["inline_keyboard"][0][0]["url"], "https://t.me/FairDumpBot?start=ph_136")
+            self.assertEqual(linked["inline_keyboard"][0][1]["url"], "https://t.me/FairDumpBot?start=tw_136")
+
+
+class PatchHelpExtraTests(unittest.TestCase):
+    def test_saving_a_new_patch_keeps_the_premium_dylib(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            folder = patch_help.help_dir(root)
+            folder.mkdir()
+            current = folder / "FairDumpPatch 2.dylib"
+            current.write_bytes(b"old")
+            premium = folder / "PREMiUM_a4e0.dylib"
+            premium.write_bytes(b"premium")
+            (folder / "current.json").write_text(
+                '{"fileName":"FairDumpPatch 2.dylib","storedName":"FairDumpPatch 2.dylib"}\n',
+                encoding="utf-8",
+            )
+            newer = root / "FairDumpPatch 3.dylib"
+            newer.write_bytes(b"new")
+            patch_help.remember_download(
+                root,
+                file_name="FairDumpPatch 3.dylib",
+                source=newer,
+                chat_id="-1001",
+                message_id=200,
+            )
+            self.assertEqual(patch_help.current_name(root), "FairDumpPatch 3.dylib")
+            self.assertFalse(current.exists())
+            self.assertEqual(premium.read_bytes(), b"premium")
+            extras = patch_help.extra_dylibs(root, patch_help.current_file(root))
+            self.assertEqual([path.name for path in extras], ["PREMiUM_a4e0.dylib"])
+
+    def test_channel_premium_dylib_does_not_replace_the_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "upload.bin"
+            source.write_bytes(b"premium-bytes")
+
+            def fake_download(token, file_id, dest):
+                dest.write_bytes(source.read_bytes())
+                return dest.stat().st_size
+
+            folder = patch_help.help_dir(root)
+            folder.mkdir()
+            (folder / "FairDumpPatch 2.dylib").write_bytes(b"patch")
+            (folder / "current.json").write_text(
+                '{"fileName":"FairDumpPatch 2.dylib","storedName":"FairDumpPatch 2.dylib"}\n',
+                encoding="utf-8",
+            )
+            post = {
+                "message_id": 180,
+                "chat": {"id": -1001},
+                "document": {
+                    "file_name": "PREMiUM_a4e0.dylib",
+                    "file_id": "prem",
+                    "file_size": 13,
+                    "mime_type": "application/octet-stream",
+                },
+            }
+            with mock.patch.dict(os.environ, {"STORE_BOT_TG_CHANNEL": "-1001"}, clear=False), mock.patch(
+                "delvek_boot.channel_site._bot_download", side_effect=fake_download
+            ):
+                saved = patch_help.remember_channel_post("token", post, bot_root=root)
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved.name, "PREMiUM_a4e0.dylib")
+            self.assertEqual(patch_help.current_name(root), "FairDumpPatch 2.dylib")
+            self.assertEqual((folder / "PREMiUM_a4e0.dylib").read_bytes(), b"premium-bytes")
 
 
 if __name__ == "__main__":
