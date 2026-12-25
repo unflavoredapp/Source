@@ -868,16 +868,26 @@ body.tweak-lock { overflow: hidden; }
   padding: 12px;
   overflow-wrap: anywhere;
 }
-.tweak-modal .patch-card img.tweak-set-icon {
+.tweak-modal .tweak-set-art {
   position: absolute;
   top: 0;
   right: 0;
+  bottom: 0;
   width: 50%;
-  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.tweak-modal .patch-card img.tweak-set-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 200%;
+  height: 200%;
   border-radius: 0;
   object-fit: cover;
   object-position: center;
   background: transparent;
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 .meta p { margin: 0 0 12px; }

@@ -85,7 +85,9 @@ class TweakAppTest(unittest.TestCase):
         self.assertIn("Choose a repo set", script)
         self.assertIn("Download tweaked IPA", script)
         self.assertIn("tweak-set-icon", script)
+        self.assertIn("tweak-set-art", script)
         self.assertIn("set.name", script)
+        self.assertIn(".tweak-set-art", css)
         self.assertIn(".patch-card img.tweak-set-icon", css)
         self.assertIn(".tweak-modal", css)
         tweak_fn = script.split("function requestTweak(app)", 1)[1].split("function paintVersionAction", 1)[0]

@@ -878,11 +878,14 @@
         label.textContent = set.name || "Set";
         button.appendChild(label);
         if (set.icon && String(set.icon).indexOf("https://") === 0) {
+          var art = document.createElement("span");
+          art.className = "tweak-set-art";
           var icon = document.createElement("img");
           icon.className = "tweak-set-icon";
           icon.alt = "";
           icon.src = set.icon;
-          button.appendChild(icon);
+          art.appendChild(icon);
+          button.appendChild(art);
         }
         button.addEventListener("click", function () {
           box.remove();
