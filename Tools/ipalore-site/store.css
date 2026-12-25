@@ -842,11 +842,15 @@ body.tweak-lock { overflow: hidden; }
   gap: 8px;
   margin-top: 10px;
 }
-.tweak-modal .patch-ask {
-  display: block;
+.tweak-modal .tweak-set {
+  position: relative;
+  display: flex;
+  align-items: center;
   width: 100%;
+  min-height: 72px;
   margin: 0;
-  padding: 10px 12px;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid #2c2c2e;
   border-radius: 12px;
   background: #141416;
@@ -856,6 +860,23 @@ body.tweak-lock { overflow: hidden; }
   line-height: 1.3;
   text-align: left;
   cursor: pointer;
+}
+.tweak-modal .tweak-set-name {
+  position: relative;
+  z-index: 1;
+  width: 50%;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.tweak-modal .tweak-set-icon {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 50%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  pointer-events: none;
 }
 .meta p { margin: 0 0 12px; }
 .meta small { display: block; color: var(--muted); font-size: 13px; }

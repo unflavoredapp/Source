@@ -872,8 +872,18 @@
       (sets || []).forEach(function (set) {
         var button = document.createElement("button");
         button.type = "button";
-        button.className = "patch-ask";
-        button.textContent = (set.name || "Repo") + " · " + ((set.dylibs || []).length) + " dylibs";
+        button.className = "tweak-set";
+        var label = document.createElement("span");
+        label.className = "tweak-set-name";
+        label.textContent = set.name || "Set";
+        button.appendChild(label);
+        if (set.icon && String(set.icon).indexOf("https://") === 0) {
+          var icon = document.createElement("img");
+          icon.className = "tweak-set-icon";
+          icon.alt = "";
+          icon.src = set.icon;
+          button.appendChild(icon);
+        }
         button.addEventListener("click", function () {
           box.remove();
           tweaking = startTweak(version, set.id);
