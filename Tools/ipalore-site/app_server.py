@@ -6043,7 +6043,7 @@ def patch_app_version(app_id: str, version: str, platform: str = "iphone") -> tu
         "version": str(row.get("versionString") or version),
         "bundleId": str(app.get("bundleId") or ""),
         "icon": icon,
-        "fixed": "iCloud, app groups, Siri, VPN, and Premium" if extras else PATCH_FIXED,
+        "fixed": "iCloud, app groups, Siri, VPN, and IAP Patching" if extras else PATCH_FIXED,
         "dylibs": [path.name for path in extras],
         "thanks": "Thanks mrzefv",
         "file": f"/files/{urllib.parse.quote(dest_name)}",
