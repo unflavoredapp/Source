@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 import zipfile
@@ -54,11 +55,13 @@ class DylibLibraryTest(unittest.TestCase):
     def test_page_loads_the_library_script(self) -> None:
         html = Path(__file__).with_name("dylibs.html").read_text(encoding="utf-8")
         script = Path(__file__).with_name("dylib-library.js").read_text(encoding="utf-8")
-        self.assertIn('src="/dylib-library.js"', html)
+        self.assertIn('src="/dylib-library.js?v=2"', html)
+        self.assertIn("Dylib library is locked", script)
+        self.assertIn("Tweak it on the app page", script)
         self.assertIn('class="top"', html)
         self.assertIn('id="footer"', html)
         self.assertIn('data-page="dylibs"', html)
-        self.assertIn('src="/store.js?v=101"', html)
+        self.assertIn('src="/store.js?v=116"', html)
         store = Path(__file__).with_name("store.js").read_text(encoding="utf-8")
         self.assertIn('page === "dylibs"', store)
         self.assertIn('value="dylibs.json"', script)
@@ -200,25 +203,34 @@ class DylibLibraryHTTPTest(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
-    def test_manifest_and_download_stay_on_this_site(self) -> None:
-        with urllib.request.urlopen(self.base + "/dylibs.json") as res:
-            manifest = json.loads(res.read().decode())
-        self.assertEqual(manifest["dylibs"][0]["url"], "/dylibs/FairDumpPatch%202.dylib")
-        with urllib.request.urlopen(self.base + "/dylibs/FairDumpPatch%202.dylib") as res:
-            self.assertEqual(res.read(), self.payload)
-            self.assertIn("FairDumpPatch 2.dylib", res.headers.get("Content-Disposition", ""))
-        with self.assertRaises(urllib.error.HTTPError) as raised:
-            urllib.request.urlopen(self.base + "/dylibs/../FairDumpPatch%202.dylib")
-        self.assertEqual(raised.exception.code, 404)
-        req = urllib.request.Request(
-            self.base + "/api/dylibs/import",
-            data=b'{"url":"http://example.com/dylibs.json"}',
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+    def test_guest_cannot_open_the_dylib_library(self) -> None:
         with self.assertRaises(urllib.error.HTTPError) as blocked:
-            urllib.request.urlopen(req)
-        self.assertEqual(blocked.exception.code, 400)
+            urllib.request.urlopen(self.base + "/dylibs.json")
+        self.assertEqual(blocked.exception.code, 403)
+        with self.assertRaises(urllib.error.HTTPError) as download:
+            urllib.request.urlopen(self.base + "/dylibs/FairDumpPatch%202.dylib")
+        self.assertEqual(download.exception.code, 403)
+
+    def test_manifest_and_download_stay_on_this_site(self) -> None:
+        with mock.patch.object(app_server, "dylib_library_allowed", return_value=True):
+            with urllib.request.urlopen(self.base + "/dylibs.json") as res:
+                manifest = json.loads(res.read().decode())
+            self.assertEqual(manifest["dylibs"][0]["url"], "/dylibs/FairDumpPatch%202.dylib")
+            with urllib.request.urlopen(self.base + "/dylibs/FairDumpPatch%202.dylib") as res:
+                self.assertEqual(res.read(), self.payload)
+                self.assertIn("FairDumpPatch 2.dylib", res.headers.get("Content-Disposition", ""))
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                urllib.request.urlopen(self.base + "/dylibs/../FairDumpPatch%202.dylib")
+            self.assertEqual(raised.exception.code, 404)
+            req = urllib.request.Request(
+                self.base + "/api/dylibs/import",
+                data=b'{"url":"http://example.com/dylibs.json"}',
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as blocked:
+                urllib.request.urlopen(req)
+            self.assertEqual(blocked.exception.code, 400)
 
 
 if __name__ == "__main__":

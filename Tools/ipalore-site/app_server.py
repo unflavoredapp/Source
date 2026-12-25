@@ -869,6 +869,10 @@ def staff_chat_ids() -> set[int]:
     return out
 
 
+def dylib_library_allowed(handler: BaseHTTPRequestHandler) -> bool:
+    return is_site_staff(current_web_user(handler))
+
+
 def is_site_staff(user: dict | None) -> bool:
     if is_site_admin(user):
         return True
@@ -6462,6 +6466,8 @@ class Handler(BaseHTTPRequestHandler):
             status, payload = admin_version_lookup(qs.get("q", [""])[0], qs.get("platform", ["iphone"])[0])
             return self._json(status, payload)
         if path in ("/api/dylibs/extracted",):
+            if not dylib_library_allowed(self):
+                return self._json(403, {"error": "Dylib library is locked."})
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             stored = extracted_dylib_file(qs.get("id", [""])[0], qs.get("name", [""])[0])
             if stored is None:
@@ -6482,8 +6488,12 @@ class Handler(BaseHTTPRequestHandler):
         if temp_match:
             return self._send_temp_download(temp_match.group(1), temp_match.group(2))
         if path in ("/dylibs.json", "/api/dylibs.json"):
+            if not dylib_library_allowed(self):
+                return self._json(403, {"error": "Dylib library is locked."})
             return self._json(200, dylib_library_manifest())
         if path.startswith("/dylibs/") and path.lower().endswith(".dylib"):
+            if not dylib_library_allowed(self):
+                return self._json(403, {"error": "Dylib library is locked."})
             stored = _dylib_library_file(path[len("/dylibs/"):])
             if stored is None:
                 return self._json(404, {"error": "not found"})
@@ -6609,6 +6619,8 @@ class Handler(BaseHTTPRequestHandler):
             status, payload, cookie = login_with_password(body.get("loginId"), body.get("password"))
             return self._json(status, payload, cookie)
         if path in ("/api/dylibs/add",):
+            if not dylib_library_allowed(self):
+                return self._json(403, {"error": "Dylib library is locked."})
             body = self._read_json() or {}
             token = str(body.get("id") or "").strip()
             names = body.get("names") if isinstance(body.get("names"), list) else []
@@ -6627,6 +6639,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(502, {"error": "Could not add those dylibs to the library."})
             return self._json(200, payload)
         if path in ("/api/dylibs/inspect",):
+            if not dylib_library_allowed(self):
+                return self._json(403, {"error": "Dylib library is locked."})
             body = self._read_json() or {}
             url = str(body.get("url") or "").strip()
             if not url:
@@ -6639,6 +6653,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(502, {"error": "Could not read dylibs from that IPA."})
             return self._json(200, payload)
         if path in ("/api/dylibs/import",):
+            if not dylib_library_allowed(self):
+                return self._json(403, {"error": "Dylib library is locked."})
             body = self._read_json() or {}
             url = str(body.get("url") or "").strip()
             if not url:
