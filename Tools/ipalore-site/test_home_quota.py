@@ -38,7 +38,7 @@ class HomeQuotaTest(unittest.TestCase):
         self.assertIn('id="heroQuota"', html)
         self.assertIn("/icons/iphone.png", html)
         self.assertIn("/icons/ipad.png", html)
-        self.assertIn("/icons/appletv.png", html)
+        self.assertIn("/icons/appletv.png?v=3", html)
         self.assertIn("/icons/watch.png", html)
         self.assertIn("/icons/vision.png", html)
         self.assertIn("/icons/testflight.png", html)
