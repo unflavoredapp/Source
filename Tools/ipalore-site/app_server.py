@@ -5679,6 +5679,36 @@ def _repo_label(repo: str, name: str = "") -> str:
     return host
 
 
+_REPO_ICON_CACHE: dict[str, str] = {}
+_REPO_ICON_LOCK = threading.Lock()
+
+
+def _repo_icon_url(repo: str) -> str:
+    raw = str(repo or "").strip()
+    if not raw.startswith("https://"):
+        return ""
+    with _REPO_ICON_LOCK:
+        if raw in _REPO_ICON_CACHE:
+            return _REPO_ICON_CACHE[raw]
+    icon = ""
+    try:
+        req = urllib.request.Request(
+            raw,
+            headers={"User-Agent": "FairDump/1.0", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            data = json.loads(resp.read(REPO_JSON_MAX_BYTES + 1).decode("utf-8"))
+        if isinstance(data, dict):
+            candidate = str(data.get("iconURL") or data.get("icon") or "").strip()
+            if candidate.startswith("https://"):
+                icon = candidate
+    except Exception:
+        icon = ""
+    with _REPO_ICON_LOCK:
+        _REPO_ICON_CACHE[raw] = icon
+    return icon
+
+
 def add_inspected_dylibs(
     token: str,
     names: list,
@@ -5798,12 +5828,15 @@ def acquired_dylib_sets_for_app(title: str, bundle_id: str) -> list[dict]:
     for folder in sorted(DYLIB_LIBRARY_DIR.iterdir(), key=lambda item: item.name.lower()):
         if not folder.is_dir() or not _folder_matches_app(folder, title, bundle_id):
             continue
+        set_name, _bundle = _folder_identity(folder)
+        set_name = set_name or folder.name
         legacy = _dylib_files(folder)
         if legacy:
             sets.append({
-                "id": "saved",
+                "id": folder.name + "/saved",
                 "repo": "",
                 "name": "Saved library",
+                "repoName": "Saved library",
                 "dylibs": legacy,
             })
         for child in sorted(folder.iterdir(), key=lambda item: item.name.lower()):
@@ -5823,9 +5856,10 @@ def acquired_dylib_sets_for_app(title: str, bundle_id: str) -> list[dict]:
                     meta = {}
             repo = str(meta.get("repo") or "")
             sets.append({
-                "id": child.name,
+                "id": folder.name + "/" + child.name,
                 "repo": repo,
-                "name": _repo_label(repo, str(meta.get("name") or "")),
+                "name": set_name,
+                "repoName": _repo_label(repo, str(meta.get("name") or "")),
                 "dylibs": files,
             })
     return sets
@@ -6032,6 +6066,8 @@ def tweak_app_version(app_id: str, version: str, platform: str = "iphone", repo_
                     "id": row["id"],
                     "name": row["name"],
                     "repo": row["repo"],
+                    "repoName": row.get("repoName") or "",
+                    "icon": _repo_icon_url(row.get("repo") or ""),
                     "dylibs": [path.name for path in row["dylibs"]],
                 }
                 for row in sets

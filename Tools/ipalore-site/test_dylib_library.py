@@ -166,8 +166,10 @@ if (sets.map(set => set.name + ' / ' + set.repoName).join('|') !== 'Spotify / Al
                 token, ["Patch.dylib"], "Sample App", "com.example.sample", repo, name
             )
             self.assertTrue(result["set"])
-        sets = app_server.acquired_dylib_sets_for_app("Sample App", "com.example.sample")
-        self.assertEqual(sorted(row["name"] for row in sets), ["One", "Two"])
+        sets = [row for row in app_server.acquired_dylib_sets_for_app("Sample App", "com.example.sample") if row.get("repo")]
+        self.assertEqual(sorted(row["name"] for row in sets), ["Sample App", "Sample App"])
+        self.assertEqual(sorted(row["repoName"] for row in sets), ["One", "Two"])
+        self.assertEqual(len({row["id"] for row in sets}), 2)
         manifest = app_server.dylib_library_manifest()
         repos = sorted({row["repoName"] for row in manifest["dylibs"] if row.get("bundleId") == "com.example.sample"})
         self.assertEqual(repos, ["One", "Two"])

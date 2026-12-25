@@ -801,11 +801,26 @@
     });
   }
 
-  function closeTweakModal() {
+  var tweakCloseTimer = 0;
+
+  function closeTweakModal(immediate) {
     var open = document.querySelector(".tweak-modal");
-    if (open) open.remove();
     document.body.classList.remove("tweak-lock");
     document.removeEventListener("keydown", onTweakModalKey);
+    if (tweakCloseTimer) {
+      clearTimeout(tweakCloseTimer);
+      tweakCloseTimer = 0;
+    }
+    if (!open) return;
+    if (immediate) {
+      open.remove();
+      return;
+    }
+    open.classList.remove("is-open");
+    tweakCloseTimer = setTimeout(function () {
+      if (open.parentNode) open.remove();
+      tweakCloseTimer = 0;
+    }, 280);
   }
 
   function onTweakModalKey(event) {
@@ -813,7 +828,7 @@
   }
 
   function openTweakModal() {
-    closeTweakModal();
+    closeTweakModal(true);
     var modal = document.createElement("div");
     modal.className = "tweak-modal";
     modal.id = "tweakModal";
@@ -822,6 +837,7 @@
     modal.setAttribute("aria-labelledby", "tweakTitle");
     modal.innerHTML =
       "<div class=\"tweak-sheet\">" +
+        "<div class=\"tweak-sheet-handle\" aria-hidden=\"true\"></div>" +
         "<div class=\"tweak-sheet-head\">" +
           "<h2 id=\"tweakTitle\">Tweak it</h2>" +
           "<button type=\"button\" class=\"tweak-close\" aria-label=\"Close\">Close</button>" +
@@ -834,6 +850,9 @@
     document.body.appendChild(modal);
     document.body.classList.add("tweak-lock");
     document.addEventListener("keydown", onTweakModalKey);
+    requestAnimationFrame(function () {
+      modal.classList.add("is-open");
+    });
     var close = modal.querySelector(".tweak-close");
     if (close) close.focus();
     return $("tweakCard");
@@ -872,8 +891,21 @@
       (sets || []).forEach(function (set) {
         var button = document.createElement("button");
         button.type = "button";
-        button.className = "patch-ask";
-        button.textContent = (set.name || "Repo") + " · " + ((set.dylibs || []).length) + " dylibs";
+        button.className = "tweak-set";
+        var label = document.createElement("span");
+        label.className = "tweak-set-name";
+        label.textContent = set.name || "Set";
+        button.appendChild(label);
+        if (set.icon && String(set.icon).indexOf("https://") === 0) {
+          var art = document.createElement("span");
+          art.className = "tweak-set-art";
+          var icon = document.createElement("img");
+          icon.className = "tweak-set-icon";
+          icon.alt = "";
+          icon.src = set.icon;
+          art.appendChild(icon);
+          button.appendChild(art);
+        }
         button.addEventListener("click", function () {
           box.remove();
           tweaking = startTweak(version, set.id);

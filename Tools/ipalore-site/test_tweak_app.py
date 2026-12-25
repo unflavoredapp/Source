@@ -73,7 +73,7 @@ class TweakAppTest(unittest.TestCase):
             zout.writestr("Payload/App.app/Info.plist", info)
             zout.writestr("Payload/App.app/App", _macho_with_slack())
 
-    def test_page_opens_tweak_it_in_a_popup(self) -> None:
+    def test_page_opens_tweak_it_in_a_half_sheet(self) -> None:
         script = Path(__file__).with_name("store.js").read_text(encoding="utf-8")
         css = Path(__file__).with_name("store.css").read_text(encoding="utf-8")
         self.assertIn('id=\\"tweakAsk\\"', script)
@@ -84,7 +84,15 @@ class TweakAppTest(unittest.TestCase):
         self.assertIn("/api/app/tweak", script)
         self.assertIn("Choose a repo set", script)
         self.assertIn("Download tweaked IPA", script)
+        self.assertIn("tweak-set-icon", script)
+        self.assertIn("tweak-set-art", script)
+        self.assertIn("set.name", script)
+        self.assertIn(".tweak-set-art", css)
+        self.assertIn(".patch-card img.tweak-set-icon", css)
         self.assertIn(".tweak-modal", css)
+        self.assertIn("is-open", script)
+        self.assertIn("50dvh", css)
+        self.assertIn("translateY(100%)", css)
         tweak_fn = script.split("function requestTweak(app)", 1)[1].split("function paintVersionAction", 1)[0]
         self.assertIn("openTweakModal()", tweak_fn)
         self.assertNotIn('$("patchCard")', tweak_fn)
@@ -141,8 +149,11 @@ class TweakAppTest(unittest.TestCase):
         ):
             status, payload = app_server.tweak_app_version("job_audio", "8.12.1")
             self.assertEqual(status, 409)
-            self.assertEqual(sorted(row["name"] for row in payload["sets"]), ["Repo One", "Repo Two", "Saved library"])
-            status, payload = app_server.tweak_app_version("job_audio", "8.12.1", repo_set="aaaa1111bbbb2222")
+            self.assertEqual(sorted(row["name"] for row in payload["sets"]), ["AudioMack+", "AudioMack+", "Saved library"])
+            self.assertEqual(sorted(row["repoName"] for row in payload["sets"]), ["Repo One", "Repo Two", "Saved library"])
+            self.assertEqual(len({row["id"] for row in payload["sets"]}), 3)
+            self.assertTrue(all("icon" in row for row in payload["sets"]))
+            status, payload = app_server.tweak_app_version("job_audio", "8.12.1", repo_set="AudioMack (com.audiomack.iphone)/aaaa1111bbbb2222")
         self.assertEqual(status, 200)
         self.assertEqual(payload["dylibs"], ["Repo.dylib"])
         dest = self.files / "Audiomack_-_Play_Music_Offline_v8.12.1-tweaked.ipa"
