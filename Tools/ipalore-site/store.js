@@ -444,10 +444,6 @@
         "<img class=\"wash\" alt=\"\" src=\"" + esc(wash) + "\">" +
         "<div class=\"shade\"></div>" +
         "<div class=\"banner-row\">" +
-          "<div class=\"who\">" +
-            "<img id=\"detailIcon\" data-fallback" + (storeIconOf(app) ? " data-store-icon=\"" + esc(storeIconOf(app)) + "\"" : "") + " src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
-            "<div><h1>" + esc(app.title || "App") + "</h1>" + (app.bundleId ? "<p class=\"bundle-id\">" + esc(app.bundleId) + "</p>" : "") + "<p>" + esc(app.seller || "FairDump") + "</p></div>" +
-          "</div>" +
           "<div class=\"banner-side\">" +
             "<div class=\"banner-side-row\">" +
               "<a class=\"verify-link\" href=\"/diagnostics?id=" + encodeURIComponent(app.id || "") + "\">" +
@@ -462,8 +458,12 @@
               "<button class=\"patch-icon\" id=\"patchAsk\" type=\"button\">" + uiIcon("patch-mark") + "<span>Need a Patch?</span></button>" +
             "</div>" +
           "</div>" +
+          "<div class=\"who\">" +
+            "<img id=\"detailIcon\" data-fallback" + (storeIconOf(app) ? " data-store-icon=\"" + esc(storeIconOf(app)) + "\"" : "") + " src=\"" + esc(iconOf(app)) + "\" alt=\"\">" +
+            "<div><h1>" + esc(app.title || "App") + "</h1>" + (app.bundleId ? "<p class=\"bundle-id\">" + esc(app.bundleId) + "</p>" : "") + "<p>" + esc(app.seller || "FairDump") + "</p></div>" +
+          "</div>" +
+          "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
         "</div>" +
-        "<p class=\"changelog\" id=\"changelog\">" + esc(app.releaseNotes || "No changelog for this version.") + "</p>" +
       "</section>" +
       "<div class=\"app-versions\">" +
         "<div id=\"versionAction\"><div class=\"download-slot\" aria-hidden=\"true\"></div></div>" +

@@ -559,12 +559,14 @@ button, input { font: inherit; }
   white-space: nowrap;
 }
 .changelog {
-  margin: 4px 0 10px;
+  margin: 8px 0 4px;
+  padding: 0;
   font-size: 13px;
   line-height: 1.4;
   white-space: pre-wrap;
-  max-height: 5.6em;
+  max-height: 7.2em;
   overflow: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .banner .wash {
   position: absolute;
@@ -582,16 +584,24 @@ button, input { font: inherit; }
 }
 .banner-row {
   position: relative;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  display: block;
   padding: 10px var(--pad) 8px;
 }
-.banner-side { margin-left: auto; flex-shrink: 0; text-align: right; }
+.banner-row::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+.banner-side {
+  float: right;
+  width: max-content;
+  max-width: 46%;
+  margin: 0 0 8px 12px;
+  text-align: right;
+}
 .banner-side-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .banner-side .device-line { padding: 4px 0 0; text-align: right; }
-.who { display: flex; gap: 12px; min-width: 0; }
+.who { display: flex; gap: 12px; min-width: 0; overflow: hidden; }
 .who > div { min-width: 0; }
 .who img {
   width: 64px;
@@ -610,16 +620,13 @@ button, input { font: inherit; }
 }
 @media (max-width: 759px) {
   .banner-row {
-    flex-wrap: nowrap;
-    align-items: flex-start;
     padding-top: 8px;
     padding-bottom: 6px;
   }
-  .who { flex: 1 1 0; min-width: 0; }
+  .who { min-width: 0; }
   .banner-side {
-    width: auto;
-    margin: 0 0 0 auto;
-    flex: 0 0 auto;
+    max-width: 48%;
+    margin: 0 0 6px 10px;
   }
   .banner-side-row,
   .banner-side .device-icons,
