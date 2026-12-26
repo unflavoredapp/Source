@@ -345,7 +345,9 @@ def stage_encrypted(job_id: str, encrypted: Path, *, progress: ProgressFn | None
 
 def request_pull(job_id: str) -> dict:
     """Tell the phone the VPS wants the decrypted IPA now."""
-    code = as_code()
+    # _with_api_env sets AS_CODE to this chat's linked loreID. as_code() prefers
+    # STORE_BOT_AS_CODE, which made every linked-phone request-pull return 403.
+    code = (os.environ.get("AS_CODE") or as_code() or "").strip().upper()
     url = f"{decrypt_api_base()}/v1/jobs/{job_id}/request-pull"
     req = urllib.request.Request(
         url,

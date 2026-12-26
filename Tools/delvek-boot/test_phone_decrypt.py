@@ -40,6 +40,36 @@ class PhoneDecryptTests(unittest.TestCase):
             self.assertEqual(boot_config.decrypt_api_base(), "https://fairdump.com")
             self.assertEqual(phone_decrypt.decrypt_api_base(), "https://fairdump.com")
 
+    def test_request_pull_uses_linked_lore_code(self) -> None:
+        seen: list[str] = []
+
+        class FakeResp:
+            def read(self) -> bytes:
+                return b'{"ok": true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+        def fake_urlopen(req, timeout=0):
+            seen.append(req.get_header("X-as-code") or req.headers.get("X-AS-Code") or "")
+            return FakeResp()
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "STORE_BOT_AS_CODE": "FD-BOTDEFAULT",
+                "AS_CODE": "FD-37CB3C-A8",
+                "STORE_BOT_DECRYPT_API": "https://fairdump.com",
+            },
+            clear=False,
+        ):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                phone_decrypt.request_pull("job_test")
+        self.assertEqual(seen, ["FD-37CB3C-A8"])
+
     def test_with_api_env_aligns_config_decrypt_host(self) -> None:
         seen: list[str] = []
 

@@ -3744,26 +3744,58 @@ module.exports = function mountWebDecryptWorker(deps) {
     };
   }
 
+  function libraryArtifactReady(id, bytes) {
+    try {
+      verifyAssembledArtifact(artifactPathFor(id), bytes);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function completeLibraryPull(db, job, id, code, fileName) {
     const dest = artifactPathFor(id);
     const partial = libraryPullPathFor(id);
     const bytes = libraryFileBytes(job);
-    try {
-      if (fs.existsSync(dest)) fs.unlinkSync(dest);
-      fs.renameSync(partial, dest);
-      verifyAssembledArtifact(dest, bytes);
-    } catch (err) {
-      try { fs.unlinkSync(partial); } catch (_) {}
-      try { fs.unlinkSync(dest); } catch (_) {}
-      job.status = 'failed';
-      job.phase = 'pull_failed';
-      job.error = 'VPS pull failed integrity check: ' + String(err && err.message || err);
-      job.updatedAt = new Date().toISOString();
-      job.history = Array.isArray(job.history) ? job.history : [];
-      job.history.push({ at: job.updatedAt, phase: 'pull_failed', status: 'failed', message: job.error });
-      db.jobs[id] = job;
-      saveDb(db);
-      return { error: 'pull_failed', message: job.error, status: 422 };
+    const alreadyPulled = !fs.existsSync(partial) && libraryArtifactReady(id, bytes);
+    if (alreadyPulled && job.status === 'completed' && job.meta && job.meta.artifactReady) {
+      return {
+        ok: true,
+        job: publicJobView(job),
+        downloadPath: `/v1/web/decrypt/${id}/download`,
+        bytes
+      };
+    }
+    if (!alreadyPulled) {
+      try {
+        if (!fs.existsSync(partial)) {
+          const err = new Error(`Library pull file missing for ${id}`);
+          err.code = 'ARTIFACT_MISSING';
+          throw err;
+        }
+        // rename replaces dest. Deleting dest first left a finished IPA gone
+        // when a second chunk arrived after the pull had already completed.
+        fs.renameSync(partial, dest);
+        verifyAssembledArtifact(dest, bytes);
+      } catch (err) {
+        if (!fs.existsSync(partial) && libraryArtifactReady(id, bytes)) {
+          // Another completion already moved the IPA into place.
+        } else {
+          try { fs.unlinkSync(partial); } catch (_) {}
+          if (!libraryArtifactReady(id, bytes)) {
+            try { fs.unlinkSync(dest); } catch (_) {}
+          }
+          job.status = 'failed';
+          job.phase = 'pull_failed';
+          job.error = 'VPS pull failed integrity check: ' + String(err && err.message || err);
+          job.updatedAt = new Date().toISOString();
+          job.history = Array.isArray(job.history) ? job.history : [];
+          job.history.push({ at: job.updatedAt, phase: 'pull_failed', status: 'failed', message: job.error });
+          db.jobs[id] = job;
+          saveDb(db);
+          return { error: 'pull_failed', message: job.error, status: 422 };
+        }
+      }
     }
     const verify = hostVerifyIpa(dest);
     const now = new Date().toISOString();
@@ -3998,6 +4030,9 @@ module.exports = function mountWebDecryptWorker(deps) {
     const job = db.jobs[id];
     if (!job) return res.status(404).json({ error: 'job_not_found' });
     if (job.code !== code) return res.status(403).json({ error: 'forbidden' });
+    if (job.status === 'completed' && job.meta && job.meta.artifactReady && fs.existsSync(artifactPathFor(id))) {
+      return res.json({ ok: true, action: 'done' });
+    }
     if (!job.meta || job.meta.libraryServe !== true) {
       return res.status(409).json({ error: 'not_offered', message: 'Phone has not offered a Library IPA' });
     }
