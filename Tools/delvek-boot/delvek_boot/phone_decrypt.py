@@ -130,7 +130,7 @@ def fetch_worker_status(code: str | None = None) -> dict:
     license_code = (code or as_code() or "").strip().upper()
     if not license_code:
         raise StoreFetchError(
-            "Set STORE_BOT_AS_CODE or /linklore an IL- loreID to check the phone worker"
+            "Set STORE_BOT_AS_CODE or /fairid Fd-XXXXXX-XX to check the phone worker"
         )
     base = decrypt_api_base()
     req = urllib.request.Request(
@@ -191,7 +191,7 @@ def format_worker_status(code: str | None = None) -> str:
         if linked:
             phone_line += " (linked)"
     else:
-        phone_line = "unset · link loreID (/linklore) or set STORE_BOT_AS_CODE"
+        phone_line = "unset · link FairiD (/fairid) or set STORE_BOT_AS_CODE"
 
     lines = [f"Phone worker: {phone_line}"]
     # Optional second license for a jailbreak AppStoreCTL phone — omit when unused.
@@ -606,7 +606,7 @@ def decrypt(
     license_code = resolve_code(code)
     if not license_code:
         raise StoreFetchError(
-            "phone decrypt needs a linked loreID (/linklore) or STORE_BOT_AS_CODE"
+            "phone decrypt needs a linked FairiD (/fairid) or STORE_BOT_AS_CODE"
         )
     adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
     via = (decrypt_via or "").strip().lower()

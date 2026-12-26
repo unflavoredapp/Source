@@ -340,7 +340,7 @@ class PhoneDecryptTests(unittest.TestCase):
             text = phone_decrypt.format_worker_status()
         self.assertEqual(
             text,
-            "Phone worker: unset · link loreID (/linklore) or set STORE_BOT_AS_CODE",
+            "Phone worker: unset · link FairiD (/fairid) or set STORE_BOT_AS_CODE",
         )
         self.assertNotIn("JB worker", text)
 
