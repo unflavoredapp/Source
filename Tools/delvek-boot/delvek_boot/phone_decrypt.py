@@ -130,7 +130,7 @@ def fetch_worker_status(code: str | None = None) -> dict:
     license_code = (code or as_code() or "").strip().upper()
     if not license_code:
         raise StoreFetchError(
-            "Set STORE_BOT_AS_CODE or /linklore an IL- loreID to check the phone worker"
+            "Set STORE_BOT_AS_CODE or /fairid Fd-XXXXXX-XX to check the phone worker"
         )
     base = decrypt_api_base()
     req = urllib.request.Request(
@@ -191,7 +191,7 @@ def format_worker_status(code: str | None = None) -> str:
         if linked:
             phone_line += " (linked)"
     else:
-        phone_line = "unset · link loreID (/linklore) or set STORE_BOT_AS_CODE"
+        phone_line = "unset · link FairiD (/fairid) or set STORE_BOT_AS_CODE"
 
     lines = [f"Phone worker: {phone_line}"]
     # Optional second license for a jailbreak AppStoreCTL phone — omit when unused.
@@ -345,7 +345,9 @@ def stage_encrypted(job_id: str, encrypted: Path, *, progress: ProgressFn | None
 
 def request_pull(job_id: str) -> dict:
     """Tell the phone the VPS wants the decrypted IPA now."""
-    code = as_code()
+    # _with_api_env sets AS_CODE to this chat's linked loreID. as_code() prefers
+    # STORE_BOT_AS_CODE, which made every linked-phone request-pull return 403.
+    code = (os.environ.get("AS_CODE") or as_code() or "").strip().upper()
     url = f"{decrypt_api_base()}/v1/jobs/{job_id}/request-pull"
     req = urllib.request.Request(
         url,
@@ -604,7 +606,7 @@ def decrypt(
     license_code = resolve_code(code)
     if not license_code:
         raise StoreFetchError(
-            "phone decrypt needs a linked loreID (/linklore) or STORE_BOT_AS_CODE"
+            "phone decrypt needs a linked FairiD (/fairid) or STORE_BOT_AS_CODE"
         )
     adam = "".join(ch for ch in str(adam_id or "") if ch.isdigit())
     via = (decrypt_via or "").strip().lower()

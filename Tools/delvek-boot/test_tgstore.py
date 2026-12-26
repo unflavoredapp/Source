@@ -1068,13 +1068,16 @@ class TgStoreTests(unittest.TestCase):
             out: list[Outgoing] = []
             bot = StoreBot(book, out.append, spawn=False, data_root=root)
             bot.handle(Incoming(9, 1, "/start IL_AD7B1E_8A"))
-            self.assertEqual(store_accounts.get_lore_link(root, 9), "IL-AD7B1E-8A")
-            self.assertTrue(any("IL-AD7B1E-8A" in (m.text or "") for m in out))
+            self.assertEqual(store_accounts.get_lore_link(root, 9), "FD-AD7B1E-8A")
+            self.assertTrue(any("FD-AD7B1E-8A" in (m.text or "") for m in out))
+            self.assertTrue(any("FairiD" in (m.text or "") for m in out))
             out.clear()
-            bot.handle(Incoming(9, 2, "/linklore"))
-            self.assertTrue(any("IL-AD7B1E-8A" in (m.text or "") for m in out))
+            bot.handle(Incoming(9, 2, "/fairid"))
+            self.assertTrue(any("FD-AD7B1E-8A" in (m.text or "") or "IL-AD7B1E-8A" in (m.text or "") for m in out))
+            self.assertTrue(any("FairiD" in (m.text or "") for m in out))
+            self.assertFalse(any("loreID" in (m.text or "") for m in out))
             out.clear()
-            bot.handle(Incoming(9, 3, "/unlinklore"))
+            bot.handle(Incoming(9, 3, "/unlinkfairid"))
             self.assertEqual(store_accounts.get_lore_link(root, 9), "")
             self.assertTrue(any("Cleared" in (m.text or "") for m in out))
 
@@ -1167,11 +1170,15 @@ class TgStoreTests(unittest.TestCase):
     def test_normalize_lore_payload(self) -> None:
         self.assertEqual(
             store_accounts.normalize_lore_payload("IL_AD7B1E_8A"),
-            "IL-AD7B1E-8A",
+            "FD-AD7B1E-8A",
         )
         self.assertEqual(
             store_accounts.normalize_lore_payload("db-egxlbk-00"),
-            "DB-EGXLBK-00",
+            "FD-EGXLBK-00",
+        )
+        self.assertEqual(
+            store_accounts.normalize_lore_payload("Fd-37CB3C-A8"),
+            "FD-37CB3C-A8",
         )
         self.assertEqual(store_accounts.normalize_lore_payload("nope"), "")
 

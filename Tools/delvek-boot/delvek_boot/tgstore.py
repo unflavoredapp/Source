@@ -2026,8 +2026,8 @@ class StoreBot:
             + "/proxies — proxy pool status (sticky egress per Apple ID)\n"
             + "/setproxy <email> socks5://…|clear — bind egress IP\n"
             + "/worker — phone Website Decrypt Worker online/armed/busy\n"
-            + "/linklore Fd-XXXXXX-XX — bind this chat to a phone FairiD\n"
-            + "/unlinklore — clear this chat’s loreID link\n"
+            + "/fairid Fd-XXXXXX-XX — bind this chat to a phone FairiD\n"
+            + "/unlinkfairid — clear this chat’s FairiD link\n"
             + "/safetylock — Apple ID login rate limits (anti-lock)\n"
             + "/cancel — abort add-account\n"
             + "/welcomehelp on|off — show operator commands on /start\n"
@@ -2377,31 +2377,31 @@ class StoreBot:
                 platform=platform,
             )
             return
-        if cmd in ("/linklore", "/link", "/lore"):
+        if cmd in ("/fairid", "/linkfairid", "/linklore", "/link", "/lore"):
             payload = arg.strip()
             if not payload:
                 linked = store_accounts.get_lore_link(self.data_root, chat)
                 if linked:
                     self.emit(Outgoing(
                         chat,
-                        f"Linked loreID: <code>{linked}</code>\n"
-                        "Usage: /linklore Fd-XXXXXX-XX — or open the deep link from FairDump Settings.",
+                        f"Linked FairiD: <code>{linked}</code>\n"
+                        "Usage: /fairid Fd-XXXXXX-XX — or open the deep link from FairDump Settings.",
                         parse_mode="HTML",
                     ))
                 else:
                     self.emit(Outgoing(
                         chat,
-                        "No loreID linked yet.\n"
-                        "Usage: /linklore Fd-XXXXXX-XX — or tap Open bot in FairDump › Website decrypt.",
+                        "No FairiD linked yet.\n"
+                        "Usage: /fairid Fd-XXXXXX-XX — or tap Open bot in FairDump › Website decrypt.",
                     ))
                 return
             self._link_lore_from_payload(chat, payload)
             return
-        if cmd in ("/unlinklore", "/unlink"):
+        if cmd in ("/unlinkfairid", "/unlinklore", "/unlink"):
             if store_accounts.clear_lore_link(self.data_root, chat):
-                self.emit(Outgoing(chat, "Cleared loreID link for this chat."))
+                self.emit(Outgoing(chat, "Cleared FairiD link for this chat."))
             else:
-                self.emit(Outgoing(chat, "No loreID was linked to this chat."))
+                self.emit(Outgoing(chat, "No FairiD was linked to this chat."))
             return
         if cmd == "/welcomehelp":
             if not store_accounts.is_admin_chat(chat):
@@ -3260,13 +3260,13 @@ class StoreBot:
             ))
             return
         note = (
-            f"Linked loreID <code>{code}</code> to this chat.\n"
+            f"Linked FairiD <code>{code}</code> to this chat.\n"
             "Store downloads will FairPlay-decrypt on that phone when the "
             "Website decrypt worker is armed in FairDump."
         )
         if not phone_decrypt.api_accepts_code(code):
             note += (
-                "\n\n⚠ Decrypt API did not accept this loreID yet — "
+                "\n\n⚠ Decrypt API did not accept this FairiD yet — "
                 "open FairDump once so it can check in, then /worker."
             )
         self.emit(Outgoing(chat, note, parse_mode="HTML"))

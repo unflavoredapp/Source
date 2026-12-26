@@ -230,6 +230,8 @@ class DiscordStoreBotTest(unittest.TestCase):
             "/worker",
             "/linklore",
             "/unlinklore",
+            "/fairid",
+            "/unlinkfairid",
             "/safetylock",
             "/cancel",
             "/welcomehelp",
