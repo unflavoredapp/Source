@@ -383,6 +383,7 @@ def refresh_app_post_buttons(bot_root: Path, edit_markup) -> int:
             log_id=str(row.get("logId") or ""),
             premium=True,
             patch_message_id=message_id,
+            data_root=bot_root,
         )
         try:
             edit_markup(chat_id, message_id, keyboard)

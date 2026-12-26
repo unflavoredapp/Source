@@ -191,14 +191,17 @@ class TgUserSendTests(unittest.TestCase):
             self.assertEqual(kb["inline_keyboard"][0][1]["text"], "Logs")
             self.assertEqual(kb["inline_keyboard"][0][0]["style"], "primary")
             self.assertEqual(kb["inline_keyboard"][0][1]["style"], "success")
-            premium_kb = result_card_keyboard(premium=True, log_id="abc", patch_message_id=136)
+            premium_kb = result_card_keyboard(premium=True, log_id="abc", patch_message_id=136, show_tweak=True)
             self.assertEqual(premium_kb["inline_keyboard"][0][0]["style"], "primary")
             self.assertEqual(premium_kb["inline_keyboard"][0][1]["text"], "Tweak it")
             self.assertEqual(premium_kb["inline_keyboard"][1][0]["style"], "success")
             self.assertEqual(kb["inline_keyboard"][0][0]["url"], "https://t.me/FairDumpBot?start=patchhelp")
-            linked = result_card_keyboard(patch_message_id=136)
+            linked = result_card_keyboard(patch_message_id=136, show_tweak=True)
             self.assertEqual(linked["inline_keyboard"][0][0]["url"], "https://t.me/FairDumpBot?start=ph_136")
             self.assertEqual(linked["inline_keyboard"][0][1]["url"], "https://t.me/FairDumpBot?start=tw_136")
+            hidden = result_card_keyboard(patch_message_id=136, show_tweak=False)
+            hidden_labels = [btn.get("text") for row in hidden["inline_keyboard"] for btn in row]
+            self.assertFalse(any("Tweak it" in str(label) for label in hidden_labels))
             self.assertEqual(kb["inline_keyboard"][0][1]["callback_data"], "log:none")
             with tempfile.TemporaryDirectory() as td:
                 from delvek_boot.tgstore import load_decrypt_log, save_decrypt_log
