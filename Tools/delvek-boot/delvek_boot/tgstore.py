@@ -991,6 +991,46 @@ def versions_match(left: str, right: str) -> bool:
     return bool(normalize_version(left)) and normalize_version(left) == normalize_version(right)
 
 
+def packed_store_version(value: str) -> str:
+    """Encode a dotted store version the way some apps write CFBundleShortVersionString.
+
+    Tripo AI lists 2.11.0 on the App Store and ships 21100 inside the IPA.
+    """
+    parts = normalize_version(value).split(".")
+    if len(parts) < 2 or not all(part.isdigit() for part in parts):
+        return ""
+    return parts[0] + "".join(part.zfill(2) for part in parts[1:])
+
+
+def versions_compatible(left: str, right: str) -> bool:
+    """True when two labels name the same build, including a packed short version."""
+    if versions_match(left, right):
+        return True
+    got = normalize_version(left)
+    wanted = normalize_version(right)
+    if not got or not wanted:
+        return False
+    if got.isdigit() and got == packed_store_version(wanted):
+        return True
+    if wanted.isdigit() and wanted == packed_store_version(got):
+        return True
+    return False
+
+
+def downloaded_ipa_matches(path: Path, version: str, version_id: str = "") -> bool:
+    """Accept the IPA when its store build id or marketing version matches the request."""
+    fields = ipa_caption_fields(path)
+    want_evid = "".join(ch for ch in str(version_id or "") if ch.isdigit())
+    got_evid = str(fields.get("build_id") or "").strip()
+    if want_evid and got_evid and want_evid == got_evid:
+        return True
+    ipa_version = str(fields.get("version") or "").strip() or phone_decrypt._ipa_version(path)
+    wanted = str(version or "").strip()
+    if not ipa_version or not wanted:
+        return True
+    return versions_compatible(ipa_version, wanted)
+
+
 def format_duration(seconds: float) -> str:
     """Human total elapsed time for the final Telegram summary."""
     total = max(0, int(round(float(seconds or 0))))
@@ -4424,9 +4464,9 @@ class StoreBot:
             if used is None:
                 raise last_error or StoreFetchError("no storefront Apple ID could download")
             ipa_version = phone_decrypt._ipa_version(dest)
-            if ipa_version and version and not versions_match(ipa_version, version):
+            if version and not downloaded_ipa_matches(dest, version, evid):
                 raise StoreFetchError(
-                    f"Downloaded {ipa_version} but requested {version}."
+                    f"Downloaded {ipa_version or 'unknown'} but requested {version}."
                 )
             if ipa_version and not version:
                 version = ipa_version

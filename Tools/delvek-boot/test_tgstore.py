@@ -29,6 +29,8 @@ from delvek_boot.tgstore import (  # noqa: E402
     format_duration,
     format_versions_block,
     versions_match,
+    versions_compatible,
+    downloaded_ipa_matches,
     parse_version_page_callback,
     parse_version_pick_callback,
     version_page_callback_data,
@@ -55,6 +57,40 @@ class TgStoreTests(unittest.TestCase):
         self.assertTrue(versions_match("3.1.8", "v3.1.8"))
         self.assertTrue(versions_match("v3.1.8", "3.1.8"))
         self.assertFalse(versions_match("3.1.8", "v3.1.9"))
+
+    def test_packed_short_version_matches_store_label(self) -> None:
+        self.assertTrue(versions_compatible("21100", "2.11.0"))
+        self.assertTrue(versions_compatible("2.11.0", "21100"))
+        self.assertTrue(versions_compatible("21000", "2.10.0"))
+        self.assertFalse(versions_compatible("21100", "2.10.0"))
+        self.assertFalse(versions_compatible("21100", "2.1.10"))
+
+    def test_downloaded_ipa_accepts_matching_store_build(self) -> None:
+        import plistlib
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "tripo.ipa"
+            info = plistlib.dumps(
+                {
+                    "CFBundleIdentifier": "ai.holymolly.tripo3daimodel",
+                    "CFBundleShortVersionString": "21100",
+                    "CFBundleVersion": "308",
+                }
+            )
+            meta = plistlib.dumps(
+                {
+                    "bundleShortVersionString": "21100",
+                    "softwareVersionExternalIdentifier": 898167426,
+                    "itemId": 6748596826,
+                }
+            )
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("Payload/Runner.app/Info.plist", info)
+                archive.writestr("iTunesMetadata.plist", meta)
+            self.assertTrue(downloaded_ipa_matches(path, "2.11.0", "898167426"))
+            self.assertTrue(downloaded_ipa_matches(path, "2.11.0", ""))
+            self.assertFalse(downloaded_ipa_matches(path, "2.10.0", "897490982"))
 
     def test_format_duration(self) -> None:
         self.assertEqual(format_duration(2.4), "2s")
