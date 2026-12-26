@@ -74,6 +74,23 @@ def _cache_spotify(root: Path, message_id: int = 167) -> None:
 
 
 class TelegramTweakTests(unittest.TestCase):
+    def test_tweak_button_only_when_the_app_has_dylib_sets(self) -> None:
+        from delvek_boot.tgstore import message_has_tweak_sets, result_card_keyboard
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            library = _write_library(root)
+            _cache_spotify(root)
+            with mock.patch.dict(os.environ, {"IPALORE_DYLIB_LIBRARY": str(library)}, clear=False):
+                self.assertTrue(message_has_tweak_sets(167, root))
+                self.assertFalse(message_has_tweak_sets(999, root))
+                shown = result_card_keyboard(patch_message_id=167, data_root=root)
+                hidden = result_card_keyboard(patch_message_id=999, data_root=root)
+            shown_labels = [btn.get("text") for row in shown["inline_keyboard"] for btn in row]
+            hidden_labels = [btn.get("text") for row in hidden["inline_keyboard"] for btn in row]
+            self.assertTrue(any("Tweak it" in str(label) for label in shown_labels))
+            self.assertFalse(any("Tweak it" in str(label) for label in hidden_labels))
+
     def test_sets_match_spotify_by_bundle_id(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             library = _write_library(Path(td))
